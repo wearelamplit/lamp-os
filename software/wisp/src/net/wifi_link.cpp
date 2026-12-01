@@ -41,9 +41,10 @@ void WifiLink::begin(WispConfig* config) {
       if (s_self) {
         s_self->lastConnectChannel_.store(WiFi.channel(),
                                           std::memory_order_relaxed);
+        // Release: loop() reads lastConnectChannel_ after acquiring this.
         s_self->lastConnectSeq_.store(
             s_self->eventSeq_.fetch_add(1, std::memory_order_relaxed) + 1,
-            std::memory_order_relaxed);
+            std::memory_order_release);
       }
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
       const uint8_t reason = info.wifi_sta_disconnected.reason;
@@ -52,7 +53,7 @@ void WifiLink::begin(WispConfig* config) {
       if (s_self && reason != WIFI_REASON_ASSOC_LEAVE) {
         s_self->lastDisconnectSeq_.store(
             s_self->eventSeq_.fetch_add(1, std::memory_order_relaxed) + 1,
-            std::memory_order_relaxed);
+            std::memory_order_release);
       }
 #ifdef LAMP_DEBUG
     } else if (event == ARDUINO_EVENT_WIFI_AP_STACONNECTED) {
@@ -80,8 +81,8 @@ void WifiLink::loop(bool wanted, uint32_t nowMs) {
   wanted_ = wanted;
   apply(join_.setWanted(wanted, nowMs));
 
-  const uint32_t conn = lastConnectSeq_.load(std::memory_order_relaxed);
-  const uint32_t disc = lastDisconnectSeq_.load(std::memory_order_relaxed);
+  const uint32_t conn = lastConnectSeq_.load(std::memory_order_acquire);
+  const uint32_t disc = lastDisconnectSeq_.load(std::memory_order_acquire);
   const bool newConn = static_cast<int32_t>(conn - appliedSeq_) > 0;
   const bool newDisc = static_cast<int32_t>(disc - appliedSeq_) > 0;
   if (newConn && (!newDisc || static_cast<int32_t>(conn - disc) < 0)) {
