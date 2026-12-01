@@ -13,6 +13,14 @@ to real lamps over Bluetooth, and proxies GATT over HTTP/WebSocket so the app
 in an emulator can drive them. OTA is not supported over the bridge; flash
 firmware separately over USB.
 
+The bridge hands the app a stable colon-MAC device id (`stable_mac` in
+`tools/fake-lamp-bridge/mac.py`; on macOS, derived from the CoreBluetooth
+UUID), so MAC-keyed paths such as the wisp colour preview work on every host.
+The dev entrypoint (`lib/main_dev.dart`) keeps its saved state under its own
+`flutter.devharness.` prefix, so lamps adopted through the bridge never touch a
+real phone's inventory and do not carry over to one: re-adopt them on the
+phone.
+
 ## Guides
 
 - [`setup.md`](setup.md) — install the toolchain, task catalog, flash a lamp, update the app.
