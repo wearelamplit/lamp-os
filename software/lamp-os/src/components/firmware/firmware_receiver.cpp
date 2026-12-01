@@ -95,6 +95,30 @@ inline void widenIwdt() {
 
 }  // namespace
 
+#if defined(ARDUINO) || defined(ESP_PLATFORM)
+// 64 KB block erase is ~5x faster than 4 KB sectors. The loop is hand-driven
+// to re-widen the IWDT before each block: a block holds interrupts off for its
+// whole duration and the tick_hook re-clamps the IWDT between blocks.
+esp_err_t eraseOtaRegion(const esp_partition_t* part, size_t len,
+                         size_t* failedOff) {
+  const KnownLoopStall stall;
+  constexpr size_t kBlock = 64u * 1024u;
+  esp_err_t err = ESP_OK;
+  size_t off = 0;
+  while (off < len) {
+    const size_t span = (len - off) < kBlock ? (len - off) : kBlock;
+    widenIwdt();
+    loop_watchdog::feed();
+    err = esp_partition_erase_range(part, off, span);
+    if (err != ESP_OK) break;
+    off += span;
+  }
+  widenIwdt();
+  if (failedOff) *failedOff = off;
+  return err;
+}
+#endif
+
 void FirmwareReceiver::begin(FirmwareTransport* meshTransport,
                              FirmwareTransport* bleTransport) {
   meshTransport_ = meshTransport;
@@ -292,8 +316,8 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
   // stream-then-fail loop. FS offers carry the same digest + ed25519 signature
   // trailer (fw.lsig signs the manifest digest with the same key), so this is
   // the FS erase-DoS boundary too, not a receiver toggle. A forged FS offer with
-  // no valid signature is declined before fsRecvPartition unmounts + erases the
-  // live web UI.
+  // no valid signature is declined before beginWrite unmounts + erases the live
+  // web UI.
   {
     const lamp_protocol::FwAcceptStatus authStatus =
         lamp_protocol::decideFwOfferAuth(
@@ -416,6 +440,13 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
     state_ = State::Failed;
     return;
   }
+  // FS: the last step before the erase marks the live web UI unverified and
+  // unmounts it, so an offer declined above leaves the UI in place.
+  if (fsHooks_ && !fsHooks_->beginWrite()) {
+    sendResult(lamp_protocol::FwResultStatus::OtaBeginFail, 0xFC);
+    state_ = State::Failed;
+    return;
+  }
 
   // Widen the TWDT for the whole OTA window. The block-erase loop re-enables
   // interrupts between blocks so IDLE0 still runs (well within 30 s), and
@@ -427,25 +458,10 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
   // sending ACCEPT: the gate is disarmed and no ACCEPT has gone out, so no chunk
   // stream exists yet. This makes the recv path a pure write, which is what
   // stops cache+IRQ-off erase stalls from overflowing the ESP-NOW RX queue.
-  // 64 KB block erase is ~5x faster than 4 KB sectors; the loop is hand-driven
-  // to re-widen the IWDT before each block (a block holds interrupts off for its
-  // whole duration and the tick_hook re-clamps the IWDT between blocks).
   {
-    const KnownLoopStall stall;
     const uint32_t eraseT0 = millis();
-    constexpr size_t kBlock = 64u * 1024u;
-    const size_t eraseLen = numSectors * kSector;  // sector-aligned, covers image
-    esp_err_t eraseErr = ESP_OK;
     size_t eoff = 0;
-    while (eoff < eraseLen) {
-      const size_t span = (eraseLen - eoff) < kBlock ? (eraseLen - eoff) : kBlock;
-      widenIwdt();
-      loop_watchdog::feed();
-      eraseErr = esp_partition_erase_range(part, eoff, span);
-      if (eraseErr != ESP_OK) break;
-      eoff += span;
-    }
-    widenIwdt();
+    const esp_err_t eraseErr = eraseOtaRegion(part, numSectors * kSector, &eoff);
     if (eraseErr != ESP_OK) {
 #ifdef LAMP_DEBUG
       Serial.printf("[fw_receiver] upfront erase FAILED at off=%u err=0x%X\n",
@@ -459,6 +475,8 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
 #ifdef LAMP_DEBUG
     Serial.printf("[fw_receiver] upfront erase: %u sectors in %u ms\n",
                   (unsigned)numSectors, (unsigned)(millis() - eraseT0));
+#else
+    (void)eraseT0;
 #endif
   }
   erasedForLen_ = offerTotalLen_;  // coverage latch for verifyAndApply
@@ -991,12 +1009,14 @@ lamp_protocol::FwResultStatus FirmwareReceiver::verifyAndApply() {
     return lamp_protocol::FwResultStatus::PartitionWriteFail;
   }
   loop_watchdog::feed();
-  // FS-image OTA: the hook mounts the freshly-written spiffs partition,
-  // recomputes the manifest digest, ed25519-verifies against fw.lsig, and checks
-  // the version. No boot-partition flip (the partition is read at runtime, not
-  // booted). Post-write verification, so a bad image is caught here but the old
-  // UI is already gone (the accepted no-A/B-rollback tradeoff). Firmware OTA
-  // falls through to the streaming LSIG verify + boot flip below.
+  // FS-image OTA: the hook reads the freshly-written spiffs partition through a
+  // mount the web server cannot see, recomputes the manifest digest,
+  // ed25519-verifies against fw.lsig, and checks the version. Success mounts
+  // it for the web server; a failure erases it, so the lamp serves no web UI
+  // rather than an unverified one. No boot-partition flip (the partition is
+  // read at runtime, not booted). Post-write verification, so the old UI is
+  // already gone either way (the accepted no-A/B-rollback tradeoff). Firmware
+  // OTA falls through to the streaming LSIG verify + boot flip below.
   if (fsHooks_) {
     return fsHooks_->verify(static_cast<const void*>(otaPartition),
                             offerVersion_, offerDigest_);

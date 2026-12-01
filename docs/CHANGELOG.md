@@ -5,6 +5,14 @@ add an entry here in the **same change** that bumps it. Entries describe what's
 new for someone upgrading, one short bullet per change, grouped Added / Fixed /
 Changed; the commits hold the detail.
 
+## Unreleased
+
+### Fixed
+- **A lamp never serves a web UI that failed its check.** A mesh web-UI
+  update that does not verify, or stops partway, now leaves the lamp with no
+  web UI until a good copy arrives from a nearby lamp or over USB, also after
+  a reboot. Before, the lamp served whatever was written.
+
 ## 1.3.9
 
 ### Fixed
