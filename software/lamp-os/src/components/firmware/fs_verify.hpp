@@ -31,7 +31,8 @@ class FsUnverifiedFlag {
 // The verified FS image this lamp advertises in HELLO and offers to peers.
 class LocalFsImage {
  public:
-  // Nothing to advertise or offer.
+  // Nothing to advertise or offer. The distributor's cached snapshot stays
+  // recorded, since the distributor still holds it.
   void invalidate();
   // A digest pass's result. A null `digest` or `signature` leaves that part
   // unready.

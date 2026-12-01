@@ -350,6 +350,18 @@ void test_image_newer_than_cached_offer_is_not_offerable() {
   TEST_ASSERT_FALSE(local.offerable(kVersion));
 }
 
+// The same image received again after an abort matches the distributor's
+// cached snapshot, so it is offered again.
+void test_reloaded_cached_image_is_offerable_again() {
+  LocalFsImage local = loadedImage(0x10);
+  local.invalidate();
+  TEST_ASSERT_FALSE(local.offerable(kVersion));
+  uint8_t same[32];
+  for (int i = 0; i < 32; ++i) same[i] = static_cast<uint8_t>(0x10 + i);
+  local.load(same, kGoodSignature, kVersion);
+  TEST_ASSERT_TRUE(local.offerable(kVersion));
+}
+
 void test_offerable_needs_running_version_and_signature() {
   LocalFsImage local = loadedImage(0x10);
   TEST_ASSERT_TRUE(local.offerable(kVersion));
@@ -383,6 +395,7 @@ int main(int, char**) {
   RUN_TEST(test_begin_write_refuses_when_flag_cannot_be_set);
   RUN_TEST(test_offer_builder_offers_nothing_after_wipe);
   RUN_TEST(test_image_newer_than_cached_offer_is_not_offerable);
+  RUN_TEST(test_reloaded_cached_image_is_offerable_again);
   RUN_TEST(test_offerable_needs_running_version_and_signature);
   return UNITY_END();
 }

@@ -9,7 +9,6 @@ namespace lp = lamp_protocol;
 void LocalFsImage::invalidate() {
   digestReady_ = false;
   sigReady_ = false;
-  snapshotReady_ = false;
   version_ = 0;
 }
 
