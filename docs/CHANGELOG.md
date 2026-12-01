@@ -5,6 +5,17 @@ add an entry here in the **same change** that bumps it. Entries describe what's
 new for someone upgrading, one short bullet per change, grouped Added / Fixed /
 Changed; the commits hold the detail.
 
+## Unreleased
+
+### Added
+- **The wisp runs on a Waveshare ESP32-S3-ETH**, with Ethernet on the board:
+  `npm run wisp:build:s3eth` and `npm run wisp:flash:s3eth` (dev builds,
+  honouring `PORT`). The XIAO ESP32-C6 wisp is unchanged.
+
+### Fixed
+- **The wisp's WiFi event hand-off and its own-address filter for control ops
+  hold across two cores**, which the S3 has. No change on the single-core C6.
+
 ## 1.3.9
 
 ### Fixed

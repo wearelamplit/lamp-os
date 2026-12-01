@@ -21,6 +21,8 @@
     "wisp:build": "cd software/wisp && LAMP_FIRMWARE_CHANNEL=dev bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6",
     "//wisp:flash": "DEV/BENCH TESTING ONLY: builds + flashes an unsigned dev image. To flash a wisp with signed release firmware, use wisp:flash:release.",
     "wisp:flash": "cd software/wisp && LAMP_FIRMWARE_CHANNEL=dev bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6 -t upload",
+    "wisp:build:s3eth": "cd software/wisp && LAMP_FIRMWARE_CHANNEL=dev bash ../../scripts/with_pio_lock.sh pio run -e waveshare_esp32_s3_eth",
+    "wisp:flash:s3eth": "cd software/wisp && LAMP_FIRMWARE_CHANNEL=dev ${PORT:+env PLATFORMIO_UPLOAD_PORT=$PORT} bash ../../scripts/with_pio_lock.sh pio run -e waveshare_esp32_s3_eth -t upload",
     "wisp:flash:release": "bash scripts/flash_wisp_signed_release.sh",
     "tooling:test": "python3 -m unittest discover -s scripts/tests",
     "wisp:test": "cd software/wisp && pio test -e native",
