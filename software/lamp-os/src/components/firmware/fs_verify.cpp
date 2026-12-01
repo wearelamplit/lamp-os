@@ -78,8 +78,8 @@ void bootLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
   refreshLocalImage(flag, local, load);
 }
 
-bool offerFsTo(const LocalFsImage& local, uint32_t runningVersion,
-               const FsPeer& peer, const std::function<void()>& offer) {
+bool fsOfferWanted(const LocalFsImage& local, uint32_t runningVersion,
+                   const FsPeer& peer) {
   // A peer with neither a digest nor need-FS is legacy or FS-disabled.
   if (!peer.hasDigest && !peer.needsFs) return false;
   if (!local.offerable(runningVersion)) return false;
@@ -91,7 +91,6 @@ bool offerFsTo(const LocalFsImage& local, uint32_t runningVersion,
                   lp::FW_SHA256_PREFIX_LEN) == 0) {
     return false;
   }
-  offer();
   return true;
 }
 
@@ -150,6 +149,7 @@ lp::FwResultStatus fsVerifyFiles(FsWrittenImage& image,
   // Free the readers before the effects allocate: a remount's long-lived
   // buffers then never sit beside these short-lived blocks.
   std::vector<FsManifestFile>().swap(image.files);
+  std::vector<uint8_t>().swap(image.lsig);
   if (verdict != lp::FwResultStatus::Success) {
     wipeUnverified(flag, wipe);
     return verdict;

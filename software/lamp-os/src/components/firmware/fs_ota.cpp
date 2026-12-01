@@ -210,11 +210,26 @@ bool unmountUiFiles() {
 // The receiver's erase: a mounted SPIFFS would corrupt on raw writes, and the
 // web server must not serve the partition mid-write.
 bool fsEraseForWrite(const void* partition, size_t len, size_t* failedOff) {
-  const auto* part = static_cast<const esp_partition_t*>(partition);
-  return lamp::firmware::beginFsWrite(
-      s_unverified, s_local, &unmountUiFiles, [part, len, failedOff] {
-        return lamp::eraseOtaRegion(part, len, failedOff) == ESP_OK;
+  struct Erase {
+    const esp_partition_t* part;
+    size_t len;
+    size_t* failedOff;
+    esp_err_t err;
+  } e{static_cast<const esp_partition_t*>(partition), len, failedOff, ESP_OK};
+  // Captures one pointer, so std::function holds it without a heap block
+  // while flag.set() may create the NVS namespace.
+  const bool ok = lamp::firmware::beginFsWrite(
+      s_unverified, s_local, &unmountUiFiles, [&e] {
+        e.err = lamp::eraseOtaRegion(e.part, e.len, e.failedOff);
+        return e.err == ESP_OK;
       });
+#ifdef LAMP_DEBUG
+  if (!ok) {
+    Serial.printf("[fs_ota] erase for write FAILED: flag=%d err=0x%X\n",
+                  (int)s_unverified.isSet(), (unsigned)e.err);
+  }
+#endif
+  return ok;
 }
 
 bool fsShouldAccept(uint32_t offerVersion, const uint8_t* offerDigestPrefix) {
@@ -379,15 +394,15 @@ void considerPeer(const uint8_t peerMac[6], uint32_t peerFwVersion,
   peer.digestPrefix = peerFsDigest;
   peer.hasDigest = peerHasFsDigest;
   peer.needsFs = peerNeedsFs;
-  lamp::firmware::offerFsTo(s_local, lamp::FIRMWARE_VERSION, peer, [&] {
-    // Don't distribute while any OTA (FS or firmware) is mid-flow. A station
-    // on the web UI holds the whole offer scan (OtaOfferBusy::webClient).
-    if (firmwarePathBusy() || s_fsReceiver.isInProgress()) return;
-    s_fsDistributor.considerPeerForOta(peerMac, peerFwVersion,
-                                       peerProtocolVersion, nowMs,
-                                       peerFwChannel, /*peerMaxChunk=*/0,
-                                       peerLinkHeld);
-  });
+  if (!lamp::firmware::fsOfferWanted(s_local, lamp::FIRMWARE_VERSION, peer)) {
+    return;
+  }
+  // Don't distribute while any OTA (FS or firmware) is mid-flow. A station on
+  // the web UI holds the whole offer scan (OtaOfferBusy::webClient).
+  if (firmwarePathBusy() || s_fsReceiver.isInProgress()) return;
+  s_fsDistributor.considerPeerForOta(peerMac, peerFwVersion,
+                                     peerProtocolVersion, nowMs, peerFwChannel,
+                                     /*peerMaxChunk=*/0, peerLinkHeld);
 }
 
 void handleControl(const lamp::PendingFirmwareControl& ctrl) {

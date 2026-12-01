@@ -7,8 +7,9 @@
 // It owns a second FirmwareReceiver + FirmwareDistributor wired to the spiffs
 // partition + the FS verify (mount + manifest digest + ed25519 against
 // fw.lsig, see fs_verify.hpp). Inbound MSG_FS_* frames are routed here by
-// mesh_link; outbound MSG_FS_* are emitted by the FS instances. A cross-OTA busy guard keeps the
-// FS and firmware paths from running concurrently (shared erase machinery).
+// mesh_link; outbound MSG_FS_* are emitted by the FS instances. A cross-OTA
+// busy guard keeps the FS and firmware paths from running concurrently
+// (shared erase machinery).
 
 #include <cstddef>
 #include <cstdint>

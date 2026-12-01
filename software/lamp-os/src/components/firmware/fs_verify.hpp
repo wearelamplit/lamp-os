@@ -4,9 +4,10 @@
 // bytes that have not verified. A persisted flag marks the partition
 // unverified from just before the first erase of an FS receive until a written
 // image verifies or the partition is wiped, and every mount, advertisement and
-// offer checks it. Each unit below takes the effect it guards as a callback and
-// runs it only once its check passes: callers reach the erase, the mount, the
-// local image load and the offer only through these units.
+// offer checks it. Callers must run the receive's erase only through
+// beginFsWrite, the web server's mount only through mountIfVerified, the
+// advertised-image load only through refreshLocalImage or bootLocalImage, and
+// an offer only when fsOfferWanted allows it.
 
 #include <cstddef>
 #include <cstdint>
@@ -110,11 +111,11 @@ struct FsPeer {
   bool needsFs = false;
 };
 
-// Runs `offer` when the peer wants this lamp's image: the image is offerable
-// at `runningVersion`, the peer runs that version, and the peer needs an FS or
-// advertises a different digest. Returns whether `offer` ran.
-bool offerFsTo(const LocalFsImage& local, uint32_t runningVersion,
-               const FsPeer& peer, const std::function<void()>& offer);
+// Whether the peer wants this lamp's image: the image is offerable at
+// `runningVersion`, the peer runs that version, and the peer needs an FS or
+// advertises a different digest.
+bool fsOfferWanted(const LocalFsImage& local, uint32_t runningVersion,
+                   const FsPeer& peer);
 
 // Largest asset the manifest walk accepts (the partition is 192 KB).
 constexpr size_t kFsMaxAssetBytes = 262144;
@@ -140,8 +141,8 @@ struct FsWrittenImage {
 // verify over it, and its version to equal `expectedVersion`. On Success it
 // clears the flag and only then calls `publish` (a failed clear leaves the UI
 // unmounted). On any failure it never calls `publish` and wipes the partition
-// once through wipeUnverified. `image.files` is released before either effect
-// runs.
+// once through wipeUnverified. `image.files` and `image.lsig` are released
+// before either effect runs.
 lamp_protocol::FwResultStatus fsVerifyFiles(
     FsWrittenImage& image, const uint8_t offerDigest[32],
     uint32_t expectedVersion, FsUnverifiedFlag& flag,

@@ -460,10 +460,8 @@ void test_begin_write_reports_failed_erase_with_flag_set() {
 
 namespace {
 const uint8_t kOtherPrefix[8] = {0xEE, 0, 0, 0, 0, 0, 0, 0};
-int g_offers = 0;
 bool offerTo(const LocalFsImage& local, const FsPeer& peer) {
-  g_offers = 0;
-  return lamp::firmware::offerFsTo(local, kVersion, peer, [] { ++g_offers; });
+  return lamp::firmware::fsOfferWanted(local, kVersion, peer);
 }
 FsPeer needsFsPeer() {
   FsPeer p;
@@ -479,7 +477,6 @@ void test_offer_nothing_from_first_erase_through_wipe() {
   g_flag.value = false;
   LocalFsImage local = loadedImage(0x10);
   TEST_ASSERT_TRUE(offerTo(local, needsFsPeer()));
-  TEST_ASSERT_EQUAL_INT(1, g_offers);
 
   TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount,
                                                 countErase(local)));
@@ -491,7 +488,6 @@ void test_offer_nothing_from_first_erase_through_wipe() {
   int loads = 0;
   lamp::firmware::refreshLocalImage(g_flag, local, [&loads] { ++loads; });
   TEST_ASSERT_FALSE(offerTo(local, needsFsPeer()));
-  TEST_ASSERT_EQUAL_INT(0, g_offers);
   TEST_ASSERT_NULL(local.digestPrefix());
 }
 
@@ -514,7 +510,6 @@ void test_offer_goes_only_to_a_peer_that_wants_this_image() {
   FsPeer legacy;
   legacy.fwVersion = kVersion;
   TEST_ASSERT_FALSE(offerTo(local, legacy));
-  TEST_ASSERT_EQUAL_INT(0, g_offers);
 }
 
 // An image loaded after the distributor cached its snapshot is not offered.
@@ -548,13 +543,15 @@ void test_missing_offer_digest_is_wiped_not_published() {
   assertWipedNotPublished();
 }
 
-// The readers are freed before publish or wipe runs.
+// The readers and fw.lsig are freed before publish or wipe runs.
 void test_file_readers_released_before_effects() {
   FsWrittenImage ok = genuineImage();
   size_t filesAtPublish = 99;
   lamp::firmware::fsVerifyFiles(
       ok, kGoldenDigest, kVersion, g_flag,
-      [&] { filesAtPublish = ok.files.size() + ok.files.capacity(); },
+      [&] {
+        filesAtPublish = ok.files.capacity() + ok.lsig.capacity();
+      },
       g_fx.wipe());
   TEST_ASSERT_EQUAL_UINT(0, filesAtPublish);
 
@@ -564,8 +561,8 @@ void test_file_readers_released_before_effects() {
   size_t filesAtWipe = 99;
   lamp::firmware::fsVerifyFiles(bad, kGoldenDigest, kVersion, g_flag,
                                 g_fx.publish(), [&] {
-                                  filesAtWipe =
-                                      bad.files.size() + bad.files.capacity();
+                                  filesAtWipe = bad.files.capacity() +
+                                                bad.lsig.capacity();
                                   return true;
                                 });
   TEST_ASSERT_EQUAL_UINT(0, filesAtWipe);
