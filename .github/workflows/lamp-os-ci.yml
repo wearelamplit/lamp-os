@@ -36,6 +36,8 @@ jobs:
         run: npm run lamp:test
       - name: Compile wisp firmware
         run: npm run wisp:build
+      - name: Compile wisp firmware (Waveshare ESP32-S3-ETH)
+        run: npm run wisp:build:s3eth
       - name: Wisp native tests
         run: npm run wisp:test
       - name: Tooling tests

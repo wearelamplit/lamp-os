@@ -17,6 +17,28 @@ class ReleaseWorkflows(unittest.TestCase):
             self.assertIn("release/wisp-firmware-signed.bin", text.split("files:")[-1], p.name)
             self.assertRegex(text, r"mv signed/wisp/firmware-signed\.bin\s+release/wisp-firmware-signed\.bin", p.name)
 
+    def test_every_release_workflow_ships_the_s3eth_wisp_image_under_its_own_name(self):
+        for p in sorted(WF.glob("release*.yml")):
+            text = p.read_text()
+            self.assertRegex(text, r"name: wisp-firmware-s3eth\n\s+path: signed/wisp-s3eth\n", p.name)
+            self.assertIn("release/wisp-firmware-s3eth-signed.bin", text.split("files:")[-1], p.name)
+            self.assertRegex(text, r"mv signed/wisp-s3eth/firmware-signed\.bin\s+release/wisp-firmware-s3eth-signed\.bin",
+                             p.name)
+
+    def test_each_wisp_board_env_uploads_under_the_artifact_the_releases_download(self):
+        build = (WF / "build.yml").read_text()
+        legs = re.findall(r"- board: (\w+)\n\s+pio_env: (\w+)\n\s+artifact: ([\w-]+)\n", build)
+        self.assertEqual(sorted(legs), [("c6", "seeed_xiao_esp32_c6", "wisp-firmware"),
+                                        ("s3eth", "waveshare_esp32_s3_eth", "wisp-firmware-s3eth")])
+        self.assertIn("run: pio run --environment ${{ matrix.pio_env }}", build)
+        self.assertIn("name: ${{ matrix.artifact }}", build)
+        self.assertIn("build/${{ matrix.pio_env }}/firmware-signed.bin", build)
+
+    def test_ci_compiles_both_wisp_boards(self):
+        text = (WF / "lamp-os-ci.yml").read_text()
+        self.assertIn("run: npm run wisp:build\n", text)
+        self.assertIn("run: npm run wisp:build:s3eth\n", text)
+
     def test_a_tag_release_redeploys_the_site_from_main(self):
         text = (WF / "release.yml").read_text()
         site = re.search(r"^  site:\n((?:    .*\n|\n)*)", text, re.M)
@@ -282,6 +304,90 @@ class FlashCache(unittest.TestCase):
         os.killpg(p.pid, signal.SIGTERM)
         p.wait(timeout=10)
         self.assertEqual(self.cache_files(), [])
+
+
+WISP_CURL_STUB = """#!/bin/bash
+# stub: logs the URL and writes $STUB_IMAGE to the -o target
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; http*) url="$1";; esac; shift; done
+echo "$url" >> "$STUB_LOG"
+cp "$STUB_IMAGE" "$out"
+"""
+
+WISP_ESPTOOL_STUB = """#!/bin/bash
+# stub: logs its arguments
+echo "$*" >> "$ESP_LOG"
+"""
+
+
+def esp_image(chip_id, magic=0xE9):
+    """An app image whose esp_image_header_t carries chip_id (uint16 LE at byte 12)."""
+    return bytes([magic]) + bytes(11) + chip_id.to_bytes(2, "little") + bytes(4096)
+
+
+# esptool's IMAGE_CHIP_ID for each chip (targets/esp32c6.py, targets/esp32s3.py).
+ESP32C6_ID, ESP32S3_ID = 13, 9
+
+
+class WispFlashBoards(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        (self.d / "bin").mkdir()
+        for n, body in (("curl", WISP_CURL_STUB), ("esptool", WISP_ESPTOOL_STUB)):
+            f = self.d / "bin" / n
+            f.write_text(body)
+            f.chmod(0o755)
+        self.curl_log, self.esp_log = self.d / "curl.log", self.d / "esp.log"
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def flash(self, image, ok, **extra):
+        img = self.d / "image.bin"
+        img.write_bytes(image)
+        env = dict(os.environ, PATH=f"{self.d}/bin:{os.environ['PATH']}", STUB_IMAGE=str(img),
+                   STUB_LOG=str(self.curl_log), ESP_LOG=str(self.esp_log), **extra)
+        r = subprocess.run(["bash", str(ROOT / "scripts/flash_wisp_signed_release.sh")], env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode == 0, ok, r.stderr)
+        return r
+
+    def esptool_calls(self):
+        return self.esp_log.read_text().splitlines() if self.esp_log.exists() else []
+
+    def test_default_board_is_the_c6_with_its_existing_asset(self):
+        self.flash(esp_image(ESP32C6_ID), ok=True)
+        self.assertTrue(self.curl_log.read_text().strip().endswith("/beta/wisp-firmware-signed.bin"))
+        [call] = self.esptool_calls()
+        self.assertIn("--chip esp32c6 ", call)
+
+    def test_s3eth_board_downloads_its_own_asset_and_flashes_as_an_s3(self):
+        self.flash(esp_image(ESP32S3_ID), ok=True, BOARD="s3eth", RELEASE_TAG="v1.4.0")
+        self.assertTrue(self.curl_log.read_text().strip().endswith("/v1.4.0/wisp-firmware-s3eth-signed.bin"))
+        [call] = self.esptool_calls()
+        self.assertIn("--chip esp32s3 ", call)
+        self.assertRegex(call, r"write_flash 0x10000 \S+$")
+
+    def test_an_image_for_the_other_chip_is_refused_before_esptool_runs(self):
+        for board, chip_id in (("c6", ESP32S3_ID), ("s3eth", ESP32C6_ID), ("c6", ESP32C6_ID + 256)):
+            r = self.flash(esp_image(chip_id), ok=False, BOARD=board)
+            self.assertIn("nothing written", r.stderr, board)
+        self.assertEqual(self.esptool_calls(), [])
+
+    def test_a_local_image_for_the_other_chip_is_refused(self):
+        r = self.flash(esp_image(ESP32C6_ID), ok=False, BOARD="s3eth", IMAGE=str(self.d / "image.bin"))
+        self.assertIn("not an esp32s3 app image", r.stderr)
+        self.assertFalse(self.curl_log.exists())
+        self.assertEqual(self.esptool_calls(), [])
+
+    def test_a_file_without_the_image_magic_is_refused(self):
+        self.flash(esp_image(ESP32C6_ID, magic=0xE8), ok=False)
+        self.assertEqual(self.esptool_calls(), [])
+
+    def test_an_unknown_board_is_refused(self):
+        r = self.flash(esp_image(ESP32C6_ID), ok=False, BOARD="c3")
+        self.assertIn("not a wisp board", r.stderr)
+        self.assertFalse(self.curl_log.exists())
 
 
 class BuildLock(unittest.TestCase):
