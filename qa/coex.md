@@ -2,10 +2,9 @@
 
 Reads how many `WISP_HELLO` broadcasts a lamp actually receives, without
 changing any behavior. Exists to settle whether BLE/ESP-NOW coex (the
-proximity idle scan bursts in particular) is causing the paint holes
-described in
-[`docs/superpowers/specs/2026-07-20-wisp-reconciliation-design.md`](../docs/superpowers/specs/2026-07-20-wisp-reconciliation-design.md),
-and later to confirm the reconciliation fix closes them.
+proximity idle scan bursts in particular) is causing holes in wisp paint
+(painted lamps dropping back to their own colours), and to confirm a fix
+closes them.
 
 ## What it measures
 
