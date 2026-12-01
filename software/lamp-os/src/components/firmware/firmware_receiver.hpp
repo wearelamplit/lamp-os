@@ -117,9 +117,11 @@ struct FsReceiverHooks {
   // The spiffs partition to write into (really const esp_partition_t*). Pure:
   // it may be called for an offer that is then declined.
   const void* (*partition)();
-  // Runs once per session just before the first erase, after every decline.
-  // False means the erase must not start.
-  bool (*beginWrite)();
+  // Erases `len` bytes of `partition` for a session, after every decline. Owns
+  // the whole FS erase, so the partition is marked unverified and unmounted
+  // before any byte is erased. False means it failed, with *failedOff set when
+  // the erase itself failed.
+  bool (*eraseForWrite)(const void* partition, size_t len, size_t* failedOff);
   // Accept a fresh offer? FS rule: offer.version == FIRMWARE_VERSION AND the
   // offered digest differs from the local FS digest. (Channel/chunkSize/busy
   // are checked by the receiver first.)

@@ -11,7 +11,8 @@ Changed; the commits hold the detail.
 - **A lamp never serves a web UI that failed its check.** A mesh web-UI
   update that does not verify, or stops partway, now leaves the lamp with no
   web UI until a good copy arrives from a nearby lamp or over USB, also after
-  a reboot. Before, the lamp served whatever was written.
+  a reboot. Before, the lamp served whatever was written. An image holding a
+  file the check does not cover now fails the check.
 
 ## 1.3.9
 

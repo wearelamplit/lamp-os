@@ -4,8 +4,9 @@
 // bytes that have not verified. A persisted flag marks the partition
 // unverified from just before the first erase of an FS receive until a written
 // image verifies or the partition is wiped, and every mount, advertisement and
-// offer checks it. Each unit below performs the effect it guards, so a caller
-// cannot reach the effect without the check.
+// offer checks it. Each unit below takes the effect it guards as a callback and
+// runs it only once its check passes: callers reach the erase, the mount, the
+// local image load and the offer only through these units.
 
 #include <cstddef>
 #include <cstdint>
@@ -60,11 +61,27 @@ class LocalFsImage {
   bool snapshotReady_ = false;
 };
 
-// The erase effect of an FS receive, run just before the first erase: marks
-// the partition unverified, stops advertising it, then unmounts it. Returns
-// false, having touched nothing, when the flag cannot be set; the erase must
-// not start.
-bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, void (*unmount)());
+// The NVS-backed flag: namespace "fs_ota", key "unverified", a u8. Its own
+// namespace, so a config reset never clears it. Reads the stored value once;
+// an absent key reads clear, and any other read error reads set.
+class NvsFsUnverifiedFlag final : public FsUnverifiedFlag {
+ public:
+  bool isSet() override;
+  bool set() override { return store(1); }
+  bool clear() override { return store(0); }
+
+ private:
+  bool store(uint8_t v);
+  bool value_ = true;
+  bool loaded_ = false;
+};
+
+// The erase of an FS receive: marks the partition unverified, stops
+// advertising it, unmounts it and then runs `erase`. Returns false when any
+// step fails, and runs no later step: a flag that cannot be set leaves the UI
+// mounted and advertised; an unmount that fails leaves the flag set.
+bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local,
+                  bool (*unmount)(), const std::function<bool()>& erase);
 
 // Mounts the web UI files only while the partition is not unverified.
 bool mountIfVerified(FsUnverifiedFlag& flag, bool (*mount)());
@@ -73,9 +90,42 @@ bool mountIfVerified(FsUnverifiedFlag& flag, bool (*mount)());
 // erased partition holds no filesystem to serve.
 bool wipeUnverified(FsUnverifiedFlag& flag, const std::function<bool()>& wipe);
 
+// Re-reads the advertised image through `load`, which fills `local`, unless
+// the partition is unverified; then nothing is advertised or offered.
+void refreshLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
+                       const std::function<void()>& load);
+
 // Boot: a flag still set means a receive ended without verifying (abort,
-// reboot or power loss), so its bytes are wiped before anything mounts them.
-void fsBootCheck(FsUnverifiedFlag& flag, const std::function<bool()>& wipe);
+// reboot or power loss), so its bytes are wiped before the image is read for
+// advertising or anything mounts it.
+void bootLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
+                    const std::function<bool()>& wipe,
+                    const std::function<void()>& load);
+
+// What a peer's HELLO says about its FS.
+struct FsPeer {
+  uint32_t fwVersion = 0;
+  const uint8_t* digestPrefix = nullptr;  // FW_SHA256_PREFIX_LEN bytes
+  bool hasDigest = false;
+  bool needsFs = false;
+};
+
+// Runs `offer` when the peer wants this lamp's image: the image is offerable
+// at `runningVersion`, the peer runs that version, and the peer needs an FS or
+// advertises a different digest. Returns whether `offer` ran.
+bool offerFsTo(const LocalFsImage& local, uint32_t runningVersion,
+               const FsPeer& peer, const std::function<void()>& offer);
+
+// Largest asset the manifest walk accepts (the partition is 192 KB).
+constexpr size_t kFsMaxAssetBytes = 262144;
+
+// What the manifest walk makes of one directory entry. SPIFFS lists an entry's
+// type from flash and opens files by name alone, so an entry the manifest
+// would leave out could still be served under a hashed name: every entry that
+// is not a hashed asset or fw.lsig is Reject, and the walk fails.
+enum class FsEntryKind { Asset, Signature, Reject };
+FsEntryKind classifyFsEntry(const char* name, bool regularFile, bool statOk,
+                            size_t size);
 
 // What a digest pass read from the written partition.
 struct FsWrittenImage {
@@ -90,7 +140,8 @@ struct FsWrittenImage {
 // verify over it, and its version to equal `expectedVersion`. On Success it
 // clears the flag and only then calls `publish` (a failed clear leaves the UI
 // unmounted). On any failure it never calls `publish` and wipes the partition
-// once through wipeUnverified.
+// once through wipeUnverified. `image.files` is released before either effect
+// runs.
 lamp_protocol::FwResultStatus fsVerifyFiles(
     FsWrittenImage& image, const uint8_t offerDigest[32],
     uint32_t expectedVersion, FsUnverifiedFlag& flag,

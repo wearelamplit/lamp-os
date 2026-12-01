@@ -34,11 +34,12 @@ through Arduino. The pass reads files through `open`/`lseek`/`read` and walks
 with `opendir`/`readdir`/`stat`, so it opens no stdio `FILE`. A `FILE` carries
 a 4 KB buffer while open, and a second open `FILE` makes newlib allocate a
 448 B glue block it never frees (rule 5). Just before a web UI update erases
-the partition, `fsBeginWrite` drops whichever mount holds it (`SPIFFS.end`
+the partition, `fsEraseForWrite` drops whichever mount holds it (`SPIFFS.end`
 unregisters the unlabelled SPIFFS mount, Arduino's or IDF's), and once the
-written image verifies `fsVerify` ends its own pass mount and gives a running
-server a fresh mount of the new files (`webapp::remountUiFiles`). The server
-mounts nothing while the partition is unverified (`mountIfVerified`).
+written image verifies `fsVerifyFiles` frees the pass's file readers, `fsVerify`
+ends its own pass mount and gives a running server a fresh mount of the new
+files (`webapp::remountUiFiles`). The server mounts nothing while the
+partition is unverified (`mountIfVerified`).
 
 ## The recurring anti-pattern
 

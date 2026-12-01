@@ -48,11 +48,11 @@ bool LocalFsImage::offerable(uint32_t runningVersion) const {
          snapshotReady_ && std::memcmp(snapshot_, digest_, sizeof(digest_)) == 0;
 }
 
-bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, void (*unmount)()) {
+bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local,
+                  bool (*unmount)(), const std::function<bool()>& erase) {
   if (!flag.set()) return false;
   local.invalidate();
-  unmount();
-  return true;
+  return unmount() && erase();
 }
 
 bool mountIfVerified(FsUnverifiedFlag& flag, bool (*mount)()) {
@@ -65,8 +65,46 @@ bool wipeUnverified(FsUnverifiedFlag& flag, const std::function<bool()>& wipe) {
   return flag.clear();
 }
 
-void fsBootCheck(FsUnverifiedFlag& flag, const std::function<bool()>& wipe) {
+void refreshLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
+                       const std::function<void()>& load) {
+  local.invalidate();
+  if (!flag.isSet()) load();
+}
+
+void bootLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
+                    const std::function<bool()>& wipe,
+                    const std::function<void()>& load) {
   if (flag.isSet()) wipeUnverified(flag, wipe);
+  refreshLocalImage(flag, local, load);
+}
+
+bool offerFsTo(const LocalFsImage& local, uint32_t runningVersion,
+               const FsPeer& peer, const std::function<void()>& offer) {
+  // A peer with neither a digest nor need-FS is legacy or FS-disabled.
+  if (!peer.hasDigest && !peer.needsFs) return false;
+  if (!local.offerable(runningVersion)) return false;
+  // The OFFER carries only the firmware version, so a peer on another version
+  // could not tell the image is not for it until verify.
+  if (peer.fwVersion != runningVersion) return false;
+  if (peer.hasDigest && peer.digestPrefix &&
+      std::memcmp(peer.digestPrefix, local.digestPrefix(),
+                  lp::FW_SHA256_PREFIX_LEN) == 0) {
+    return false;
+  }
+  offer();
+  return true;
+}
+
+FsEntryKind classifyFsEntry(const char* name, bool regularFile, bool statOk,
+                            size_t size) {
+  if (!regularFile || !statOk || !name || name[0] == '\0') {
+    return FsEntryKind::Reject;
+  }
+  // The walk lists the root only, and sign_fs.py packs flat basenames.
+  if (std::strchr(name, '/')) return FsEntryKind::Reject;
+  if (std::strcmp(name, kFsSigName) == 0) return FsEntryKind::Signature;
+  if (size == 0 || size > kFsMaxAssetBytes) return FsEntryKind::Reject;
+  return FsEntryKind::Asset;
 }
 
 namespace {
@@ -109,6 +147,9 @@ lp::FwResultStatus fsVerifyFiles(FsWrittenImage& image,
                                  const std::function<bool()>& wipe) {
   const lp::FwResultStatus verdict =
       writtenVerdict(image, offerDigest, expectedVersion);
+  // Free the readers before the effects allocate: a remount's long-lived
+  // buffers then never sit beside these short-lived blocks.
+  std::vector<FsManifestFile>().swap(image.files);
   if (verdict != lp::FwResultStatus::Success) {
     wipeUnverified(flag, wipe);
     return verdict;

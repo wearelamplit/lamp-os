@@ -316,8 +316,8 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
   // stream-then-fail loop. FS offers carry the same digest + ed25519 signature
   // trailer (fw.lsig signs the manifest digest with the same key), so this is
   // the FS erase-DoS boundary too, not a receiver toggle. A forged FS offer with
-  // no valid signature is declined before beginWrite unmounts + erases the live
-  // web UI.
+  // no valid signature is declined before eraseForWrite unmounts + erases the
+  // live web UI.
   {
     const lamp_protocol::FwAcceptStatus authStatus =
         lamp_protocol::decideFwOfferAuth(
@@ -440,13 +440,6 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
     state_ = State::Failed;
     return;
   }
-  // FS: the last step before the erase marks the live web UI unverified and
-  // unmounts it, so an offer declined above leaves the UI in place.
-  if (fsHooks_ && !fsHooks_->beginWrite()) {
-    sendResult(lamp_protocol::FwResultStatus::OtaBeginFail, 0xFC);
-    state_ = State::Failed;
-    return;
-  }
 
   // Widen the TWDT for the whole OTA window. The block-erase loop re-enables
   // interrupts between blocks so IDLE0 still runs (well within 30 s), and
@@ -461,7 +454,13 @@ void FirmwareReceiver::onOfferOnLoop(const PendingFirmwareControl& ctrl,
   {
     const uint32_t eraseT0 = millis();
     size_t eoff = 0;
-    const esp_err_t eraseErr = eraseOtaRegion(part, numSectors * kSector, &eoff);
+    // FS: the hook marks the live web UI unverified and unmounts it before
+    // erasing, so an offer declined above leaves the UI in place.
+    const size_t eraseLen = numSectors * kSector;
+    const esp_err_t eraseErr =
+        fsHooks_ ? (fsHooks_->eraseForWrite(part, eraseLen, &eoff) ? ESP_OK
+                                                                    : ESP_FAIL)
+                 : eraseOtaRegion(part, eraseLen, &eoff);
     if (eraseErr != ESP_OK) {
 #ifdef LAMP_DEBUG
       Serial.printf("[fw_receiver] upfront erase FAILED at off=%u err=0x%X\n",
@@ -1012,8 +1011,8 @@ lamp_protocol::FwResultStatus FirmwareReceiver::verifyAndApply() {
   // FS-image OTA: the hook reads the freshly-written spiffs partition through a
   // mount the web server cannot see, recomputes the manifest digest,
   // ed25519-verifies against fw.lsig, and checks the version. Success mounts
-  // it for the web server; a failure erases it, so the lamp serves no web UI
-  // rather than an unverified one. No boot-partition flip (the partition is
+  // it for the web server; a failure erases it, leaving the lamp with no web UI
+  // until a verified image arrives. No boot-partition flip (the partition is
   // read at runtime, not booted). Post-write verification, so the old UI is
   // already gone either way (the accepted no-A/B-rollback tradeoff). Firmware
   // OTA falls through to the streaming LSIG verify + boot flip below.

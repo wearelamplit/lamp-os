@@ -1,7 +1,8 @@
 // Native tests for fs_verify.cpp: the FS receive never leaves an unverified
 // web UI partition mounted, served or offered.
 //
-// Links the production fs_verify.cpp and fs_signature.cpp. ed25519 is the
+// Links the production fs_verify.cpp, fs_verify_nvs.cpp and fs_signature.cpp,
+// with NVS as a scripted fake. ed25519 is the
 // test shim fs_signature.cpp calls on the host: it accepts exactly
 // kGoodSignature over kGoldenDigest, the manifest digest test_fs_signature
 // pins against sign_fs.py's framing for files {"a":"AA", "b.gz":"BBB"}.
@@ -32,10 +33,62 @@ int test_crypto_sign_ed25519_verify_detached(const unsigned char* sig,
 }
 }}  // namespace lamp::firmware
 
+// Scripted NVS: one u8 under fs_ota/unverified, and a forced error per call.
+#include <nvs.h>
+namespace {
+struct FakeNvs {
+  bool hasNamespace = false;
+  bool hasKey = false;
+  uint8_t stored = 0;
+  esp_err_t openErr = ESP_OK;
+  esp_err_t getErr = ESP_OK;
+  esp_err_t setErr = ESP_OK;
+  esp_err_t commitErr = ESP_OK;
+  int gets = 0;
+  uint8_t pending = 0;
+};
+FakeNvs g_nvs;
+}  // namespace
+esp_err_t nvs_open(const char* ns, nvs_open_mode_t mode, nvs_handle_t* out) {
+  if (std::strcmp(ns, "fs_ota") != 0) return ESP_ERR_NVS_NOT_FOUND;
+  if (g_nvs.openErr != ESP_OK) return g_nvs.openErr;
+  if (!g_nvs.hasNamespace) {
+    if (mode == NVS_READONLY) return ESP_ERR_NVS_NOT_FOUND;
+    g_nvs.hasNamespace = true;
+  }
+  *out = 1;
+  return ESP_OK;
+}
+void nvs_close(nvs_handle_t) {}
+esp_err_t nvs_get_u8(nvs_handle_t, const char* key, uint8_t* out) {
+  ++g_nvs.gets;
+  if (g_nvs.getErr != ESP_OK) return g_nvs.getErr;
+  if (std::strcmp(key, "unverified") != 0 || !g_nvs.hasKey) {
+    return ESP_ERR_NVS_NOT_FOUND;
+  }
+  *out = g_nvs.stored;
+  return ESP_OK;
+}
+esp_err_t nvs_set_u8(nvs_handle_t, const char* key, uint8_t value) {
+  if (g_nvs.setErr != ESP_OK) return g_nvs.setErr;
+  if (std::strcmp(key, "unverified") != 0) return ESP_ERR_NVS_NOT_FOUND;
+  g_nvs.pending = value;
+  return ESP_OK;
+}
+esp_err_t nvs_commit(nvs_handle_t) {
+  if (g_nvs.commitErr != ESP_OK) return g_nvs.commitErr;
+  g_nvs.hasKey = true;
+  g_nvs.stored = g_nvs.pending;
+  return ESP_OK;
+}
+
 #include "../../src/components/firmware/fs_signature.cpp"
 #include "../../src/components/firmware/fs_verify.cpp"
+#include "../../src/components/firmware/fs_verify_nvs.cpp"
 
+using lamp::firmware::FsEntryKind;
 using lamp::firmware::FsManifestFile;
+using lamp::firmware::FsPeer;
 using lamp::firmware::FsUnverifiedFlag;
 using lamp::firmware::FsWrittenImage;
 using lamp::firmware::LocalFsImage;
@@ -154,6 +207,7 @@ void setUp() {
   g_fx = Effects{};
   g_fx.flag = &g_flag;
   g_mounts = 0;
+  g_nvs = FakeNvs{};
 }
 void tearDown() {}
 
@@ -243,24 +297,50 @@ void test_failed_wipe_keeps_flag_set() {
 
 // Boot after an abort, reboot or power loss mid-receive: the flag is still
 // set, so the partition is wiped before anything mounts it.
+namespace {
+int g_loads = 0;
+bool g_flagSetAtLoad = false;
+int g_wipesAtLoad = -1;
+std::function<void()> countLoad() {
+  g_loads = 0;
+  g_flagSetAtLoad = false;
+  g_wipesAtLoad = -1;
+  return [] {
+    ++g_loads;
+    g_flagSetAtLoad = g_flag.value;
+    g_wipesAtLoad = g_fx.wipes;
+  };
+}
+}  // namespace
+
 void test_boot_with_flag_set_wipes_then_allows_mount() {
-  lamp::firmware::fsBootCheck(g_flag, g_fx.wipe());
+  LocalFsImage local;
+  lamp::firmware::bootLocalImage(g_flag, local, g_fx.wipe(), countLoad());
   TEST_ASSERT_EQUAL_INT(1, g_fx.wipes);
   TEST_ASSERT_FALSE(g_flag.value);
+  // The image is read for advertising only after the wipe completed.
+  TEST_ASSERT_EQUAL_INT(1, g_loads);
+  TEST_ASSERT_EQUAL_INT(1, g_wipesAtLoad);
+  TEST_ASSERT_FALSE(g_flagSetAtLoad);
   TEST_ASSERT_TRUE(lamp::firmware::mountIfVerified(g_flag, &countMount));
   TEST_ASSERT_EQUAL_INT(1, g_mounts);
 }
 
 void test_boot_with_flag_clear_never_wipes() {
   g_flag.value = false;
-  lamp::firmware::fsBootCheck(g_flag, g_fx.wipe());
+  LocalFsImage local;
+  lamp::firmware::bootLocalImage(g_flag, local, g_fx.wipe(), countLoad());
   TEST_ASSERT_EQUAL_INT(0, g_fx.wipes);
+  TEST_ASSERT_EQUAL_INT(1, g_loads);
 }
 
 void test_boot_wipe_failure_keeps_ui_unmounted() {
   g_fx.wipeWorks = false;
-  lamp::firmware::fsBootCheck(g_flag, g_fx.wipe());
+  LocalFsImage local;
+  lamp::firmware::bootLocalImage(g_flag, local, g_fx.wipe(), countLoad());
   TEST_ASSERT_TRUE(g_flag.value);
+  TEST_ASSERT_EQUAL_INT(0, g_loads);
+  TEST_ASSERT_NULL(local.digestPrefix());
   TEST_ASSERT_FALSE(lamp::firmware::mountIfVerified(g_flag, &countMount));
   TEST_ASSERT_EQUAL_INT(0, g_mounts);
 }
@@ -277,7 +357,11 @@ void test_mount_refused_while_flag_set() {
 
 namespace {
 int g_unmounts = 0;
-void countUnmount() { ++g_unmounts; }
+bool g_unmountWorks = true;
+bool countUnmount() {
+  ++g_unmounts;
+  return g_unmountWorks;
+}
 
 LocalFsImage loadedImage(uint8_t digestSeed) {
   uint8_t digest[32];
@@ -289,53 +373,293 @@ LocalFsImage loadedImage(uint8_t digestSeed) {
   local.snapshotForOffer(kPartSize, &len, prefix, full, sig);
   return local;
 }
+
+// What the partition looked like when the erase ran.
+struct EraseSeen {
+  int erases = 0;
+  bool flagSet = false;
+  int unmounts = 0;
+  bool offerable = true;
+  bool works = true;
+};
+EraseSeen g_erase;
+std::function<bool()> countErase(const LocalFsImage& local) {
+  g_erase = EraseSeen{};
+  g_unmounts = 0;
+  g_unmountWorks = true;
+  return [&local] {
+    ++g_erase.erases;
+    g_erase.flagSet = g_flag.value;
+    g_erase.unmounts = g_unmounts;
+    g_erase.offerable = local.offerable(kVersion);
+    return g_erase.works;
+  };
+}
 }  // namespace
 
-// The erase effect marks the partition unverified, stops advertising it and
-// only then unmounts it.
-void test_begin_write_sets_flag_invalidates_and_unmounts() {
+// The erase runs only after the partition is marked unverified, no longer
+// advertised and unmounted.
+void test_begin_write_sets_flag_invalidates_unmounts_then_erases() {
   g_flag.value = false;
-  g_unmounts = 0;
   LocalFsImage local = loadedImage(0x10);
   TEST_ASSERT_TRUE(local.offerable(kVersion));
+  const auto erase = countErase(local);
 
-  TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount));
-  TEST_ASSERT_TRUE(g_flag.value);
-  TEST_ASSERT_EQUAL_INT(1, g_unmounts);
-  TEST_ASSERT_FALSE(local.offerable(kVersion));
+  TEST_ASSERT_TRUE(
+      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+  TEST_ASSERT_EQUAL_INT(1, g_erase.erases);
+  TEST_ASSERT_TRUE(g_erase.flagSet);
+  TEST_ASSERT_EQUAL_INT(1, g_erase.unmounts);
+  TEST_ASSERT_FALSE(g_erase.offerable);
   TEST_ASSERT_NULL(local.digestPrefix());
 }
 
 // S0-4: a flag that cannot be set leaves the live UI mounted and advertised,
-// and the caller must not erase.
+// and nothing is erased.
 void test_begin_write_refuses_when_flag_cannot_be_set() {
   g_flag.value = false;
   g_flag.setWorks = false;
-  g_unmounts = 0;
   LocalFsImage local = loadedImage(0x10);
+  const auto erase = countErase(local);
 
-  TEST_ASSERT_FALSE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount));
+  TEST_ASSERT_FALSE(
+      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
   TEST_ASSERT_EQUAL_INT(0, g_unmounts);
+  TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
   TEST_ASSERT_TRUE(local.offerable(kVersion));
   TEST_ASSERT_NOT_NULL(local.digestPrefix());
 }
 
-// S0-3: from the first erase on, through a failed verify and its wipe, the
-// lamp has nothing to offer or advertise.
-void test_offer_builder_offers_nothing_after_wipe() {
+// A mount the web server still holds would serve the partition mid-erase and
+// after an abort, so nothing is erased; the flag stays set.
+void test_begin_write_refuses_when_unmount_fails() {
   g_flag.value = false;
   LocalFsImage local = loadedImage(0x10);
-  TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount));
+  const auto erase = countErase(local);
+  g_unmountWorks = false;
+
+  TEST_ASSERT_FALSE(
+      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+  TEST_ASSERT_EQUAL_INT(1, g_unmounts);
+  TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
+  TEST_ASSERT_TRUE(g_flag.value);
+  TEST_ASSERT_FALSE(local.offerable(kVersion));
+}
+
+void test_begin_write_reports_failed_erase_with_flag_set() {
+  g_flag.value = false;
+  LocalFsImage local = loadedImage(0x10);
+  const auto erase = countErase(local);
+  g_erase.works = false;
+
+  TEST_ASSERT_FALSE(
+      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+  TEST_ASSERT_EQUAL_INT(1, g_erase.erases);
+  TEST_ASSERT_TRUE(g_flag.value);
+}
+
+namespace {
+const uint8_t kOtherPrefix[8] = {0xEE, 0, 0, 0, 0, 0, 0, 0};
+int g_offers = 0;
+bool offerTo(const LocalFsImage& local, const FsPeer& peer) {
+  g_offers = 0;
+  return lamp::firmware::offerFsTo(local, kVersion, peer, [] { ++g_offers; });
+}
+FsPeer needsFsPeer() {
+  FsPeer p;
+  p.fwVersion = kVersion;
+  p.needsFs = true;
+  return p;
+}
+}  // namespace
+
+// S0-3: from the first erase on, through a failed verify and its wipe, the
+// lamp offers nothing, even to a peer that needs an FS.
+void test_offer_nothing_from_first_erase_through_wipe() {
+  g_flag.value = false;
+  LocalFsImage local = loadedImage(0x10);
+  TEST_ASSERT_TRUE(offerTo(local, needsFsPeer()));
+  TEST_ASSERT_EQUAL_INT(1, g_offers);
+
+  TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount,
+                                                countErase(local)));
+  TEST_ASSERT_FALSE(offerTo(local, needsFsPeer()));
 
   FsWrittenImage img = genuineImage();
   img.files[1] = makeFile("b.gz", "BBC");
   TEST_ASSERT_EQUAL(FwResultStatus::OfferShaMismatch, verify(img));
-
-  uint32_t len = 0;
-  uint8_t prefix[8], full[32], sig[64];
-  TEST_ASSERT_FALSE(local.offerable(kVersion));
-  TEST_ASSERT_FALSE(local.snapshotForOffer(kPartSize, &len, prefix, full, sig));
+  int loads = 0;
+  lamp::firmware::refreshLocalImage(g_flag, local, [&loads] { ++loads; });
+  TEST_ASSERT_FALSE(offerTo(local, needsFsPeer()));
+  TEST_ASSERT_EQUAL_INT(0, g_offers);
   TEST_ASSERT_NULL(local.digestPrefix());
+}
+
+void test_offer_goes_only_to_a_peer_that_wants_this_image() {
+  LocalFsImage local = loadedImage(0x10);
+  FsPeer differs;
+  differs.fwVersion = kVersion;
+  differs.hasDigest = true;
+  differs.digestPrefix = kOtherPrefix;
+  TEST_ASSERT_TRUE(offerTo(local, differs));
+
+  FsPeer same = differs;
+  same.digestPrefix = local.digestPrefix();
+  TEST_ASSERT_FALSE(offerTo(local, same));
+
+  FsPeer otherVersion = needsFsPeer();
+  otherVersion.fwVersion = kVersion + 1;
+  TEST_ASSERT_FALSE(offerTo(local, otherVersion));
+
+  FsPeer legacy;
+  legacy.fwVersion = kVersion;
+  TEST_ASSERT_FALSE(offerTo(local, legacy));
+  TEST_ASSERT_EQUAL_INT(0, g_offers);
+}
+
+// An image loaded after the distributor cached its snapshot is not offered.
+void test_offer_withheld_for_image_newer_than_cached_snapshot() {
+  LocalFsImage local = loadedImage(0x10);
+  uint8_t newer[32];
+  for (int i = 0; i < 32; ++i) newer[i] = static_cast<uint8_t>(0x40 + i);
+  local.load(newer, kGoodSignature, kVersion);
+  TEST_ASSERT_FALSE(offerTo(local, needsFsPeer()));
+}
+
+// While the partition is unverified the image is never read, so nothing about
+// it is advertised.
+void test_refresh_skips_unverified_partition() {
+  LocalFsImage local = loadedImage(0x10);
+  int loads = 0;
+  lamp::firmware::refreshLocalImage(g_flag, local, [&loads] { ++loads; });
+  TEST_ASSERT_EQUAL_INT(0, loads);
+  TEST_ASSERT_NULL(local.digestPrefix());
+  TEST_ASSERT_FALSE(local.offerable(kVersion));
+
+  g_flag.value = false;
+  lamp::firmware::refreshLocalImage(g_flag, local, [&loads] { ++loads; });
+  TEST_ASSERT_EQUAL_INT(1, loads);
+}
+
+// BR6 shape: an offer with no digest never binds, so the image is wiped.
+void test_missing_offer_digest_is_wiped_not_published() {
+  FsWrittenImage img = genuineImage();
+  TEST_ASSERT_EQUAL(FwResultStatus::OfferShaMismatch, verify(img, nullptr));
+  assertWipedNotPublished();
+}
+
+// The readers are freed before publish or wipe runs.
+void test_file_readers_released_before_effects() {
+  FsWrittenImage ok = genuineImage();
+  size_t filesAtPublish = 99;
+  lamp::firmware::fsVerifyFiles(
+      ok, kGoldenDigest, kVersion, g_flag,
+      [&] { filesAtPublish = ok.files.size() + ok.files.capacity(); },
+      g_fx.wipe());
+  TEST_ASSERT_EQUAL_UINT(0, filesAtPublish);
+
+  setUp();
+  FsWrittenImage bad = genuineImage();
+  bad.files[0] = makeFile("a", "AB");
+  size_t filesAtWipe = 99;
+  lamp::firmware::fsVerifyFiles(bad, kGoldenDigest, kVersion, g_flag,
+                                g_fx.publish(), [&] {
+                                  filesAtWipe =
+                                      bad.files.size() + bad.files.capacity();
+                                  return true;
+                                });
+  TEST_ASSERT_EQUAL_UINT(0, filesAtWipe);
+}
+
+// RT1: SPIFFS lists an entry's type from flash but opens by name alone, so any
+// entry the manifest would leave out fails the walk.
+void test_classify_accepts_only_hashed_assets_and_signature() {
+  using lamp::firmware::classifyFsEntry;
+  TEST_ASSERT_EQUAL(FsEntryKind::Asset,
+                    classifyFsEntry("index.html.gz", true, true, 1234));
+  TEST_ASSERT_EQUAL(FsEntryKind::Asset,
+                    classifyFsEntry("a", true, true,
+                                    lamp::firmware::kFsMaxAssetBytes));
+  TEST_ASSERT_EQUAL(FsEntryKind::Signature,
+                    classifyFsEntry("fw.lsig", true, true,
+                                    lamp::firmware::kFsSigLen));
+  // A crafted object type, even one named like a genuine asset.
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("index.html.gz", false, true, 1234));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("fw.lsig", false, true,
+                                    lamp::firmware::kFsSigLen));
+  // A nested name is served at its own URL but would hash as its basename.
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("x/fw.lsig", true, true, 72));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("x/index.html.gz", true, true, 1234));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("index.html.gz", true, false, 1234));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("empty.js", true, true, 0));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject,
+                    classifyFsEntry("big.js", true, true,
+                                    lamp::firmware::kFsMaxAssetBytes + 1));
+  TEST_ASSERT_EQUAL(FsEntryKind::Reject, classifyFsEntry("", true, true, 10));
+}
+
+// S0-4: the stored flag reads set whenever it cannot be read cleanly.
+void test_nvs_flag_fails_closed_on_read_errors() {
+  lamp::firmware::NvsFsUnverifiedFlag absent;
+  TEST_ASSERT_FALSE(absent.isSet());  // fresh lamp: no namespace
+
+  g_nvs = FakeNvs{};
+  g_nvs.hasNamespace = true;
+  lamp::firmware::NvsFsUnverifiedFlag noKey;
+  TEST_ASSERT_FALSE(noKey.isSet());
+
+  g_nvs = FakeNvs{};
+  g_nvs.openErr = ESP_ERR_NO_MEM;
+  lamp::firmware::NvsFsUnverifiedFlag openFails;
+  TEST_ASSERT_TRUE(openFails.isSet());
+
+  g_nvs = FakeNvs{};
+  g_nvs.hasNamespace = true;
+  g_nvs.hasKey = true;
+  g_nvs.getErr = ESP_ERR_NO_MEM;
+  lamp::firmware::NvsFsUnverifiedFlag readFails;
+  TEST_ASSERT_TRUE(readFails.isSet());
+
+  g_nvs = FakeNvs{};
+  g_nvs.hasNamespace = true;
+  g_nvs.hasKey = true;
+  g_nvs.stored = 1;
+  lamp::firmware::NvsFsUnverifiedFlag stored;
+  TEST_ASSERT_TRUE(stored.isSet());
+}
+
+// set() and clear() report success only once committed, and a failed write
+// leaves the flag reading what is stored.
+void test_nvs_flag_write_is_durable_or_reports_failure() {
+  lamp::firmware::NvsFsUnverifiedFlag flag;
+  TEST_ASSERT_TRUE(flag.set());
+  TEST_ASSERT_EQUAL_UINT8(1, g_nvs.stored);
+  TEST_ASSERT_TRUE(flag.isSet());
+
+  g_nvs.commitErr = ESP_ERR_NO_MEM;
+  TEST_ASSERT_FALSE(flag.clear());
+  TEST_ASSERT_TRUE(flag.isSet());
+
+  g_nvs.commitErr = ESP_OK;
+  g_nvs.setErr = ESP_ERR_NO_MEM;
+  TEST_ASSERT_FALSE(flag.clear());
+  TEST_ASSERT_TRUE(flag.isSet());
+
+  g_nvs.setErr = ESP_OK;
+  TEST_ASSERT_TRUE(flag.clear());
+  TEST_ASSERT_EQUAL_UINT8(0, g_nvs.stored);
+  TEST_ASSERT_FALSE(flag.isSet());
+
+  g_nvs = FakeNvs{};
+  g_nvs.openErr = ESP_ERR_NO_MEM;
+  lamp::firmware::NvsFsUnverifiedFlag cannotOpen;
+  TEST_ASSERT_FALSE(cannotOpen.set());
 }
 
 // The FS distributor caches its OFFER fields once. An image loaded after that
@@ -391,9 +715,19 @@ int main(int, char**) {
   RUN_TEST(test_boot_with_flag_clear_never_wipes);
   RUN_TEST(test_boot_wipe_failure_keeps_ui_unmounted);
   RUN_TEST(test_mount_refused_while_flag_set);
-  RUN_TEST(test_begin_write_sets_flag_invalidates_and_unmounts);
+  RUN_TEST(test_begin_write_sets_flag_invalidates_unmounts_then_erases);
   RUN_TEST(test_begin_write_refuses_when_flag_cannot_be_set);
-  RUN_TEST(test_offer_builder_offers_nothing_after_wipe);
+  RUN_TEST(test_begin_write_refuses_when_unmount_fails);
+  RUN_TEST(test_begin_write_reports_failed_erase_with_flag_set);
+  RUN_TEST(test_offer_nothing_from_first_erase_through_wipe);
+  RUN_TEST(test_offer_goes_only_to_a_peer_that_wants_this_image);
+  RUN_TEST(test_offer_withheld_for_image_newer_than_cached_snapshot);
+  RUN_TEST(test_refresh_skips_unverified_partition);
+  RUN_TEST(test_missing_offer_digest_is_wiped_not_published);
+  RUN_TEST(test_file_readers_released_before_effects);
+  RUN_TEST(test_classify_accepts_only_hashed_assets_and_signature);
+  RUN_TEST(test_nvs_flag_fails_closed_on_read_errors);
+  RUN_TEST(test_nvs_flag_write_is_durable_or_reports_failure);
   RUN_TEST(test_image_newer_than_cached_offer_is_not_offerable);
   RUN_TEST(test_reloaded_cached_image_is_offerable_again);
   RUN_TEST(test_offerable_needs_running_version_and_signature);
