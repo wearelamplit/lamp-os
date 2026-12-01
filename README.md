@@ -48,7 +48,7 @@ There's a handy [build guide with images here](hardware/build/README.md)
 Three components live under [`software/`](software/):
 
 - [`software/lamp-os/`](software/lamp-os/), lamp firmware (ESP32-WROOM, build envs `upesy_wroom_standard` / `upesy_wroom_snafu`)
-- [`software/wisp/`](software/wisp/), wisp infrastructure node firmware (Seeed XIAO ESP32-C6, build env `seeed_xiao_esp32_c6`)
+- [`software/wisp/`](software/wisp/), wisp infrastructure node firmware (Seeed XIAO ESP32-C6, build env `seeed_xiao_esp32_c6`; Waveshare ESP32-S3-ETH, build env `waveshare_esp32_s3_eth`)
 - [`software/lamp-app-flutter/`](software/lamp-app-flutter/), iOS/Android control app
 
 See [`CLAUDE.md`](CLAUDE.md) for the project orientation and the v0x04 protocol lock-in. Developer docs, architecture, the mesh wire-format spec, expressions, personality, live in the [`docs/dev/`](docs/dev/) handbook.
@@ -189,6 +189,9 @@ npm run wisp:monitor      # serial monitor
 # Wisp (Waveshare ESP32-S3-ETH)
 npm run wisp:build:s3eth  # build
 npm run wisp:flash:s3eth  # flash a connected S3-ETH wisp (honours PORT)
+
+# Either wisp, signed release image (BOARD=c6 default, or s3eth)
+BOARD=s3eth npm run wisp:flash:release
 ```
 
 Flash tasks upload to the first board PlatformIO finds. With multiple boards connected, set `PORT`, e.g. `PORT=/dev/cu.SLAB_USBtoUART npm run lamp:flash` on macOS or `PORT=COM5` on Windows. `wisp:flash` takes no `PORT` (`wisp:flash:s3eth` does); use the raw command with `--upload-port`: `cd software/wisp && bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6 -t upload --upload-port <port>`.

@@ -9,6 +9,7 @@ lamps over USB.
 |---|---|---|
 | `gen_firmware_keys.py` | manual, one-shot | Generate the ed25519 keypair that signs all OTA firmware. |
 | `sign_firmware.py` | PIO `post:` on lamp + wisp builds | Append the LSIG footer + ed25519 signature to `firmware.bin`. |
+| `flash_wisp_signed_release.sh` | `npm run wisp:flash:release` | Write a release's signed wisp image to app0 over USB; `BOARD=c6` (default) or `s3eth` picks the asset and chip, and an image for another chip is refused. |
 | `bench_tap.py` | manual, on the bench | Tail multiple lamp serial ports with labeled prefixes. |
 | `ota_monitor.py` | manual, on the bench | Filter + summarize OTA events out of a tap log. |
 
@@ -65,9 +66,11 @@ cd software/lamp-os && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lo
   # BLE to seed gossip-OTA across the fleet.
 
 cd software/wisp && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6
-  # sign_firmware.py runs the same way. The signed wisp binary has no consumer
-  # today (wisps don't gossip-OTA), but the hook stays for a future wisp
-  # self-OTA path.
+cd software/wisp && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lock.sh pio run -e waveshare_esp32_s3_eth
+  # sign_firmware.py runs the same way for both wisp boards. Wisps don't
+  # gossip-OTA; the signed images are the release assets
+  # wisp-firmware-signed.bin (C6) and wisp-firmware-s3eth-signed.bin (S3-ETH)
+  # that flash_wisp_signed_release.sh writes over USB.
 ```
 
 ## Channels

@@ -11,6 +11,12 @@ Changed; the commits hold the detail.
 - **The wisp runs on a Waveshare ESP32-S3-ETH**, with Ethernet on the board:
   `npm run wisp:build:s3eth` and `npm run wisp:flash:s3eth` (dev builds,
   honouring `PORT`). The XIAO ESP32-C6 wisp is unchanged.
+- **Releases ship a signed S3-ETH wisp image**, `wisp-firmware-s3eth-signed.bin`,
+  beside the C6's `wisp-firmware-signed.bin`, and CI compiles both wisp boards.
+  `BOARD=s3eth npm run wisp:flash:release` flashes it; `BOARD` defaults to
+  `c6`, and the script refuses an image built for another chip.
+- **The S3-ETH wisp drives the LED ring on GPIO 1**, the C6 wisp's ring pin;
+  the board's own WS2812 stays dark.
 
 ### Fixed
 - **The wisp's own-address filter for control ops holds across two cores**

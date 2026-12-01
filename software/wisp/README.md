@@ -70,14 +70,16 @@ The same firmware also builds for the Waveshare ESP32-S3-ETH, a board with an ES
 | INT | 10 |
 | RST | 9, pulsed by the driver at start |
 
-The pins are Waveshare's "Network port control pin description" table on the [ESP32-S3-ETH wiki](https://www.waveshare.com/wiki/ESP32-S3-ETH). The status ring output drives the board's own WS2812 on GPIO 21 (the first pixel of the ring is what shows). GPIO 33 to 37 belong to the octal PSRAM.
+The pins are Waveshare's "Network port control pin description" table on the [ESP32-S3-ETH wiki](https://www.waveshare.com/wiki/ESP32-S3-ETH). The LED ring's data line goes on GPIO 1, the same GPIO as the C6 wisp's D1. On this board GPIO 1 is otherwise only the camera connector's VSYNC, so fit no camera module; it is no strapping pin (those are GPIO 0, 3, 45 and 46), nor USB (19, 20), flash or PSRAM (26 to 37, with 33 to 37 the octal PSRAM), nor a W5500 pin. The board's own WS2812 on GPIO 21 is not driven and stays dark; the ring is the status light.
+
+Pins against the C6 wisp: the LED ring is the same (GPIO 1). Every W5500 pin differs, since the S3's W5500 is wired on the board (SCLK 13, MISO 12, MOSI 11, CS 14, INT 10 here, against 19, 20, 18, 21 and 2 on the XIAO), and the S3 drives the W5500's RST on GPIO 9 where the XIAO leaves it unwired.
 
 What differs from the C6 wisp:
 
 - No external antenna. The XIAO's RF switch and antenna select (GPIO 3 and 14) are the XIAO's alone: the antenna select runs only under the XIAO board macro, and GPIO 14 is the W5500's CS here.
 - Two cores. The Arduino loop runs on core 1 and the WiFi task, where the ESP-NOW receive callback runs, on core 0, so they run at once. Everything the receive callback, the FreeRTOS timer callbacks and the WiFi event callback share with the loop sits behind a FreeRTOS mutex, a `portMUX` spinlock or a `std::atomic`, each of which holds across cores.
 - PSRAM is on (the N16R8 board definition), so the heap is larger than the C6's.
-- No signed release image. `wisp:flash:release` is C6-only: it passes `--chip esp32c6`, so esptool refuses an S3 board, and esptool also refuses to write an image built for another chip. The second-stage bootloader checks the chip id in an app image too, so a C6 image never runs on an S3 or the reverse. No path delivers firmware to a wisp over the air; lamps take only images whose LSIG channel carries their own `{type}-` prefix, and a wisp image's channel has none.
+- Its own signed release image. Each release publishes `wisp-firmware-s3eth-signed.bin` beside the C6's `wisp-firmware-signed.bin`, signed the same way. `BOARD=s3eth PORT=/dev/cu.usbmodem… npm run wisp:flash:release` flashes it (`BOARD` defaults to `c6`). The script refuses an image whose header names another chip than `BOARD`'s, and it passes esptool `--chip` for `BOARD`, so esptool refuses a connected board of the other chip. The second-stage bootloader checks the chip id in an app image too, so a C6 image never runs on an S3 or the reverse. No path delivers firmware to a wisp over the air; lamps take only images whose LSIG channel carries their own `{type}-` prefix, and a wisp image's channel has none.
 
 ## How the user talks to it
 

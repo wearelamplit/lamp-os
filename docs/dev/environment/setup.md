@@ -78,6 +78,7 @@ IDE build.
 | `npm run ui:build` | Build the lamp-ui web app |
 | `npm run wisp:build` / `wisp:flash` / `wisp:test` / `wisp:monitor` | Same as the lamp tasks, for the wisp node |
 | `npm run wisp:build:s3eth` / `wisp:flash:s3eth` | Build / flash the wisp for a Waveshare ESP32-S3-ETH (`PORT` honoured) |
+| `npm run wisp:flash:release` | Download the CI-signed wisp release and write it to app0 over USB, NVS kept (no build, no key). `BOARD` picks the board and its asset: `c6` (default, `wisp-firmware-signed.bin`) or `s3eth` (`wisp-firmware-s3eth-signed.bin`); an image for another chip is refused. `RELEASE_TAG`, `PORT` and `IMAGE` as in the script header |
 
 ## Flash a lamp
 
