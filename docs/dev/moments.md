@@ -239,7 +239,7 @@ in sync all 50 transmit in the same milliseconds and collisions plus the
 single-slot, newest-wins event mailbox drop nearly all of them; older lamps'
 mirrors would replay them; and the result is not reproducible on the bench.
 The seeded nudge looks the same, scattered beats drawing into one, for 2
-frames. The owner chose it.
+frames. The owner chose the seeded nudge for these reasons.
 
 ### Whisper
 
