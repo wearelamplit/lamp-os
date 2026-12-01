@@ -81,4 +81,4 @@ two scripts:
 | [loop-watchdog.md](loop-watchdog.md) | loop-task watchdog: a forced stall resets and lands in `lastCrash`, the longest unfed span across a session and an OTA, no reset loop on a normal boot | 1 lamp on serial + app or bleak; 2nd lamp on a newer signed image for the OTA row |
 
 Each runbook opens with its own Hardware section repeating this. Findings go
-to `BENCH_BUGS.md` at the repo root.
+to the project tracker.

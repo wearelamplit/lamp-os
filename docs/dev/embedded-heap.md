@@ -434,8 +434,8 @@ of the unchanged config at first boot must load whole at every cut.
   dropped) at the level whose gamma-corrected scale best matches b%. The
   stored shade px is dropped (the last C firmware ignored it and drove the
   variant default). A C-era board reflashed as a lioness or snafu with
-  its NVS kept would report shade px 0; no such board exists, so it stays
-  unfixed (owner ruling 2026-11-16). `lamp.homeMode` / `homeModeSSID` / `homeModeBrightness`
+  its NVS kept would report shade px 0; the owner left it unfixed on
+  2026-11-16 because no such board exists. `lamp.homeMode` / `homeModeSSID` / `homeModeBrightness`
   (80 when absent) become the home mode, network-bound when the SSID is
   set. Pixels between
   two stops and fades still render a little darker, and the strip level
