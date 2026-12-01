@@ -102,8 +102,8 @@ neither. Cross-channel migration only via USB re-flash.
 ### `sign_firmware.py`
 
 - PIO post-build hook for `[env:upesy_wroom]` in
-  `software/lamp-os/platformio.ini` and `[env:seeed_xiao_esp32_c6]` in
-  `software/wisp/platformio.ini`.
+  `software/lamp-os/platformio.ini` and the shared `[wisp]` section in
+  `software/wisp/platformio.ini`, which both wisp board envs extend.
 - Reads `firmware.bin` from PIO's build dir, appends 96-byte LSIG footer
   (magic + channel + version + signedRegionLen + reserved + ed25519
   signature), writes `firmware-signed.bin` alongside.

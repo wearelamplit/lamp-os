@@ -28,8 +28,13 @@ class ReleaseWorkflows(unittest.TestCase):
     def test_each_wisp_board_env_uploads_under_the_artifact_the_releases_download(self):
         build = (WF / "build.yml").read_text()
         legs = re.findall(r"- board: (\w+)\n\s+pio_env: (\w+)\n\s+artifact: ([\w-]+)\n", build)
-        self.assertEqual(sorted(legs), [("c6", "seeed_xiao_esp32_c6", "wisp-firmware"),
-                                        ("s3eth", "waveshare_esp32_s3_eth", "wisp-firmware-s3eth")])
+        self.assertEqual(sorted((b, e) for b, e, _ in legs), [("c6", "seeed_xiao_esp32_c6"),
+                                                              ("s3eth", "waveshare_esp32_s3_eth")])
+        for p in sorted(WF.glob("release*.yml")):
+            downloaded = set(re.findall(r"uses: actions/download-artifact@v4\n\s+with:\n\s+name: ([\w-]+)\n",
+                                        p.read_text()))
+            for board, _, artifact in legs:
+                self.assertIn(artifact, downloaded, (p.name, board))
         self.assertIn("run: pio run --environment ${{ matrix.pio_env }}", build)
         self.assertIn("name: ${{ matrix.artifact }}", build)
         self.assertIn("build/${{ matrix.pio_env }}/firmware-signed.bin", build)

@@ -65,6 +65,7 @@ else
   if ! curl -fSL --retry 3 -o "${TMPFILE}" "${URL}"; then
     echo "ERROR: asset '${ASSET}' not found in release '${RELEASE_TAG}'." >&2
     echo "       Publish a release for tag '${RELEASE_TAG}' on GitHub, then retry." >&2
+    [ "$BOARD" = c6 ] || echo "       Releases made before ${ASSET} was added carry no image for BOARD=${BOARD}." >&2
     exit 1
   fi
 fi
