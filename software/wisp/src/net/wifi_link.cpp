@@ -41,7 +41,6 @@ void WifiLink::begin(WispConfig* config) {
       if (s_self) {
         s_self->lastConnectChannel_.store(WiFi.channel(),
                                           std::memory_order_relaxed);
-        // Release: loop() reads lastConnectChannel_ after acquiring this.
         s_self->lastConnectSeq_.store(
             s_self->eventSeq_.fetch_add(1, std::memory_order_relaxed) + 1,
             std::memory_order_release);

@@ -110,7 +110,9 @@ class WifiLink {
   // latest GOT_IP and lastConnectChannel_ its channel. loop() applies new
   // events in sequence order; appliedSeq_ is the newest applied, and anything
   // at or below it is stale. dropJoin() swallows every event so far, so a
-  // GOT_IP for a link already dropped is never adopted.
+  // GOT_IP for a link already dropped is never adopted. The sequence stores
+  // are release and loop()'s loads acquire, so a new lastConnectSeq_ never
+  // pairs with an older lastConnectChannel_.
   std::atomic<uint32_t> eventSeq_{0};
   std::atomic<uint32_t> lastDisconnectSeq_{0};
   std::atomic<uint32_t> lastConnectSeq_{0};

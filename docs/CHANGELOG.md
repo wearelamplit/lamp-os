@@ -13,8 +13,10 @@ Changed; the commits hold the detail.
   honouring `PORT`). The XIAO ESP32-C6 wisp is unchanged.
 
 ### Fixed
-- **The wisp's WiFi event hand-off and its own-address filter for control ops
-  hold across two cores**, which the S3 has. No change on the single-core C6.
+- **The wisp's own-address filter for control ops holds across two cores**
+  (the S3's ESP-NOW receive runs on the other core from the loop), and its
+  WiFi event hand-off orders the connect channel before the connect sequence.
+  No change in behaviour on the single-core C6.
 
 ## 1.3.9
 

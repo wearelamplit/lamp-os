@@ -19,7 +19,7 @@ Everything lives under [`software/`](../../software/).
   address over OSC (USB serial or UDP), samples it, and distributes paint to lamps over the mesh (and to
   pre-mesh lamps as ArtNet DMX over its own softAP); beacons its status.
   USB-flash-only (no OTA).
-  Build env `seeed_xiao_esp32_c6`. Source: `software/wisp/src/`.
+  Build envs `seeed_xiao_esp32_c6` and `waveshare_esp32_s3_eth`. Source: `software/wisp/src/`.
 - **`lamp-app-flutter/`** — the iOS/Android control app. Talks BLE GATT to lamps;
   no direct mesh participation. Source: `software/lamp-app-flutter/lib/`.
 

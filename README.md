@@ -185,6 +185,10 @@ npm run lamp:monitor      # serial monitor
 npm run wisp:build        # build
 npm run wisp:flash        # flash a connected wisp
 npm run wisp:monitor      # serial monitor
+
+# Wisp (Waveshare ESP32-S3-ETH)
+npm run wisp:build:s3eth  # build
+npm run wisp:flash:s3eth  # flash a connected S3-ETH wisp (honours PORT)
 ```
 
-Flash tasks upload to the first board PlatformIO finds. With multiple boards connected, set `PORT`, e.g. `PORT=/dev/cu.SLAB_USBtoUART npm run lamp:flash` on macOS or `PORT=COM5` on Windows. `wisp:flash` takes no `PORT`; use the raw command with `--upload-port`: `cd software/wisp && bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6 -t upload --upload-port <port>`.
+Flash tasks upload to the first board PlatformIO finds. With multiple boards connected, set `PORT`, e.g. `PORT=/dev/cu.SLAB_USBtoUART npm run lamp:flash` on macOS or `PORT=COM5` on Windows. `wisp:flash` takes no `PORT` (`wisp:flash:s3eth` does); use the raw command with `--upload-port`: `cd software/wisp && bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6 -t upload --upload-port <port>`.

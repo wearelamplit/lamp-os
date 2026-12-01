@@ -27,7 +27,7 @@ Lamp overrides are transient (RAM-only on the lamp side). When wisp drops or pai
 
 ## Wired Ethernet
 
-A WIZnet W5500 SPI module gives the XIAO wisp a cable to the venue network, so the OSC feed arrives without the radio: the one radio stays on channel 6 doing ESP-NOW and the softAP for pre-mesh lamps, and the STA never joins. The module is optional and every wisp runs the same firmware; there is no setting.
+A WIZnet W5500 SPI module gives the XIAO wisp a cable to the venue network, so the OSC feed arrives without the radio: the one radio stays on channel 6 doing ESP-NOW and the softAP for pre-mesh lamps, and the STA never joins. On the XIAO the module is optional and every XIAO wisp runs the same firmware; there is no setting. The S3-ETH has the W5500 on the board and its own build (below).
 
 | W5500 | XIAO pin | GPIO |
 |---|---|---|

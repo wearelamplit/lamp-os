@@ -77,6 +77,7 @@ IDE build.
 | `npm run lamp:buildfs` / `lamp:flashfs` | Build / flash the SPIFFS web-config UI (runs `ui:build` first) |
 | `npm run ui:build` | Build the lamp-ui web app |
 | `npm run wisp:build` / `wisp:flash` / `wisp:test` / `wisp:monitor` | Same as the lamp tasks, for the wisp node |
+| `npm run wisp:build:s3eth` / `wisp:flash:s3eth` | Build / flash the wisp for a Waveshare ESP32-S3-ETH (`PORT` honoured) |
 
 ## Flash a lamp
 
