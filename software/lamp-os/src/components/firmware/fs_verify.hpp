@@ -4,10 +4,10 @@
 // bytes that have not verified. A persisted flag marks the partition
 // unverified from just before the first erase of an FS receive until a written
 // image verifies or the partition is wiped, and every web-server mount,
-// advertisement and offer checks it. Callers must run the receive's erase only through
-// beginFsWrite, the web server's mount only through mountIfVerified, the
-// advertised-image load only through refreshLocalImage or bootLocalImage, and
-// an offer only when fsOfferWanted allows it.
+// advertisement and offer checks it. Callers must run the receive's erase only
+// through beginFsWrite, the web server's mount only through mountIfVerified,
+// the advertised-image load only through refreshLocalImage or bootLocalImage,
+// and an offer only when fsOfferWanted allows it.
 
 #include <cstddef>
 #include <cstdint>
