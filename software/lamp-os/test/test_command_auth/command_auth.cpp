@@ -233,6 +233,10 @@ void test_load_key_hex_rejects_malformed() {
   hex[17] = 'b';
   hex[sizeof(hex) - 2] = '\0';  // 63 chars
   TEST_ASSERT_FALSE(ca::loadKeyHex(hex));
+  char longHex[sizeof(kRfcKeyHex) + 2];
+  std::memcpy(longHex, kRfcKeyHex, sizeof(kRfcKeyHex) - 1);
+  std::memcpy(longHex + sizeof(kRfcKeyHex) - 1, "00", 3);  // 66 chars
+  TEST_ASSERT_FALSE(ca::loadKeyHex(longHex));
   TEST_ASSERT_FALSE(ca::loadKeyHex(nullptr));
   TEST_ASSERT_FALSE(ca::enabled());
 }
