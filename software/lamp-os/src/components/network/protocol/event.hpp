@@ -52,8 +52,7 @@ inline size_t buildEvent(uint8_t* buf, size_t bufLen, uint16_t seq,
   return total;
 }
 
-// buildEvent, then the command-key tag. Returns 0 when either fails, and the
-// caller drops the frame, so a keyed lamp never sends a zero or missing tag.
+// buildEvent, then the command-key tag. Returns 0 when either fails.
 inline size_t buildTaggedEvent(uint8_t* buf, size_t bufLen, uint16_t seq,
                                const uint8_t sourceMac[6],
                                const uint8_t* payload, size_t payloadLen) {

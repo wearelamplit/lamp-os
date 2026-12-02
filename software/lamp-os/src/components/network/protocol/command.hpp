@@ -65,8 +65,7 @@ inline size_t buildCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
   return total;
 }
 
-// buildCommand, then the command-key tag. Returns 0 when either fails, and the
-// caller drops the frame, so a keyed lamp never sends a zero or missing tag.
+// buildCommand, then the command-key tag. Returns 0 when either fails.
 inline size_t buildTaggedCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
                                  const uint8_t sourceMac[6],
                                  const uint8_t targetMac[6],

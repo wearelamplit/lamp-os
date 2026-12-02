@@ -166,7 +166,7 @@ void test_one_byte_short_drops_the_frame() {
   }
 }
 
-// A palette without its W plane is no frame: the tag would read as W.
+// A palette without its W plane is refused, so the tag never reads as W.
 void test_palette_without_w_plane_drops() {
   fillInputs();
   static uint8_t buf[wisp::kTaggedPaletteMax];
