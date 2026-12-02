@@ -21,6 +21,8 @@
 
 #include "expr_catalog.h"
 #include "components/firmware/firmware_receiver.hpp"
+#include "components/firmware/fs_ota.hpp"
+#include "components/firmware/fs_verify.hpp"
 #include "components/firmware/ota_quiet_mode.hpp"
 #include "components/network/ble/ble_control.hpp"
 #include "behaviors/fade_out.hpp"
@@ -412,9 +414,17 @@ static void onApStaConnected(arduino_event_id_t) { s_pendingServerStart = true; 
 static void onApStaDisconnected(arduino_event_id_t) { s_pendingServerStop = true; }
 
 // Never auto-format, so an FS-OTA'd image that mounts inconsistent is never
-// silently wiped. A blank or corrupt partition just serves no UI.
+// silently wiped. A blank or corrupt partition just serves no UI, and so does
+// one an FS receive left unverified.
 static void mountUiFiles() {
-  SPIFFS.begin(/*formatOnFail=*/false, kUiFsBasePath);
+  const bool mounted = lamp::firmware::mountIfVerified(
+      fs_ota::unverifiedFlag(),
+      [] { return SPIFFS.begin(/*formatOnFail=*/false, kUiFsBasePath); });
+#ifdef LAMP_DEBUG
+  if (!mounted) Serial.println("[webapp] web UI files not mounted");
+#else
+  (void)mounted;
+#endif
 }
 
 // Stage 2: bring up the AsyncWebServer (spins the AsyncTCP task). Runs on the

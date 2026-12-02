@@ -23,6 +23,11 @@ Changed; the commits hold the detail.
   (the S3's ESP-NOW receive runs on the other core from the loop), and its
   WiFi event hand-off orders the connect channel before the connect sequence.
   No change in behaviour on the single-core C6.
+- **A lamp never serves a web UI that failed its check.** A mesh web-UI
+  update that does not verify, or stops partway, now leaves the lamp with no
+  web UI until a good copy arrives from a nearby lamp or over USB, also after
+  a reboot. Before, the lamp served whatever was written. An image holding a
+  file the check does not cover now fails the check.
 
 ## 1.3.9
 
