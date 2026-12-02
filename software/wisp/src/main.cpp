@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
+#include <lampos/command_auth.hpp>
 
 #include "paint/current_palette.hpp"
 #include "fleet/lamp_inventory.hpp"
@@ -111,6 +112,11 @@ void setup() {
                 (unsigned)wispConfig.pixelCount(),
                 (unsigned)kTestStripPin,
                 (unsigned)kStatusRingBrightness);
+
+  // Before the first send or receive: the emitters and the receive task read
+  // the key without a lock.
+  const bool keyed = lamp_protocol::command_auth::initFromBuild();
+  Serial.printf("[auth] command key: %s\n", keyed ? "present" : "absent");
 
   mesh.onPacket([](const uint8_t* srcMac, const uint8_t* data, size_t len,
                    int8_t rssi) {

@@ -156,9 +156,10 @@ class PresenceBeacon {
   uint32_t lastStateEmitMs_   = 0;
 
   struct ResendSlot {
-    // CLAIM is the largest resent frame; STATE is not resent (too big, and it
-    // re-covers on its own cadence).
-    uint8_t  frame[lamp_protocol::WISP_CLAIM_MAX_SIZE];
+    // A tagged CLAIM is the largest resent frame; STATE is not resent (too
+    // big, and it re-covers on its own cadence).
+    uint8_t  frame[lamp_protocol::WISP_CLAIM_MAX_SIZE +
+                   lamp_protocol::AUTH_TAG_SIZE];
     uint16_t len = 0;
     uint8_t  remaining = 0;
     uint32_t nextMs = 0;

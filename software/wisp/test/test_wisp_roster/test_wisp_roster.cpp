@@ -22,12 +22,16 @@
 //     from the colors the lamp shows; a plain paint ends the fade at once.
 //   - STATE's trailer carries each fading lamp's target and time left: every
 //     record when they fit, else a partial frame that takes turns.
+//   - Every STATE ends in a command-key tag over all bytes before it, after
+//     the TLV count byte, within one v2 frame; no room for the tag, no frame.
 
 #include <unity.h>
 
 #include <climits>
 #include <cstdint>
 #include <cstring>
+
+#include <lampos/command_auth.hpp>
 
 #include "fleet/wisp_roster.hpp"
 #include "paint/drift.hpp"
@@ -94,8 +98,8 @@ wisp::LampObservation obs(const uint8_t mac[6], int8_t rssi) {
 
 }  // namespace
 
-void setUp(void) {}
-void tearDown(void) {}
+void setUp(void) { lamp_protocol::command_auth::clearKeyForTest(); }
+void tearDown(void) { lamp_protocol::command_auth::clearKeyForTest(); }
 
 void test_single_wisp_claims_everything(void) {
   wisp::WispRoster r;
@@ -1220,6 +1224,112 @@ void test_state_rotation_covers_every_lamp_at_the_cap(void) {
   for (size_t e = 0; e < n; ++e) TEST_ASSERT_TRUE(seen[e]);
 }
 
+namespace ca = lamp_protocol::command_auth;
+const uint8_t kCommandKey[32] = {3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3,
+                                 2, 3, 8, 4, 6, 2, 6, 4, 3, 3, 8, 3, 2, 7, 9, 5};
+
+bool tagVerifies(const uint8_t* frame, size_t len) {
+  return len > lamp_protocol::AUTH_TAG_SIZE &&
+         ca::verify(frame, len - lamp_protocol::AUTH_TAG_SIZE,
+                    frame + len - lamp_protocol::AUTH_TAG_SIZE);
+}
+
+// No fades: the W plane, a zero TLV count byte, then the tag. A lamp reads the
+// count byte, so the tag never walks as a TLV and the lookup stays None.
+void test_state_frame_tag_follows_count_byte(void) {
+  ca::loadKeyForTest(kCommandKey);
+  wisp::WispRoster r;
+  r.setSelfMac(kSelfMac);
+  auto lamp = obs(kLampX, -60);
+  r.recomputeClaims(&lamp, 1, /*nowMs=*/1000);
+  const uint8_t base[4] = {1, 2, 3, 4};
+  r.setLampPaint(kLampX, base, base);
+  const uint8_t srcMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  uint8_t frame[lamp_protocol::ESPNOW_V2_FRAME_MAX];
+  const size_t len = wisp::buildStateFrame(r, frame, sizeof(frame), 9, srcMac,
+                                           90, 30000, 0, true, 1000);
+  const size_t body = lamp_protocol::wispStateFrameSize(1);
+  TEST_ASSERT_EQUAL_size_t(body + 1 + lamp_protocol::AUTH_TAG_SIZE, len);
+  TEST_ASSERT_EQUAL_UINT8(0, frame[body]);
+  TEST_ASSERT_TRUE(tagVerifies(frame, len));
+  lamp_protocol::ParsedWispState ws;
+  TEST_ASSERT_TRUE(lamp_protocol::parseWispState(frame, len, ws));
+  lamp_protocol::WispDriftFade f{};
+  TEST_ASSERT_EQUAL(lamp_protocol::WispDriftFadeLookup::None,
+                    lamp_protocol::lookupWispDriftFade(ws.trailer, ws.trailerLen,
+                                                       0, f));
+}
+
+// A paint-off STATE has no W plane and no count byte: the tag follows the
+// fixed prefix, where every parser stops.
+void test_state_frame_off_is_tagged(void) {
+  ca::loadKeyForTest(kCommandKey);
+  wisp::WispRoster r;
+  r.setSelfMac(kSelfMac);
+  const uint8_t srcMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  uint8_t frame[lamp_protocol::ESPNOW_V2_FRAME_MAX];
+  const size_t len = wisp::buildStateFrame(r, frame, sizeof(frame), 9, srcMac,
+                                           90, 30000, 0, false, 1000);
+  TEST_ASSERT_EQUAL_size_t(
+      lamp_protocol::WISP_STATE_FIXED_PREFIX + lamp_protocol::AUTH_TAG_SIZE, len);
+  TEST_ASSERT_TRUE(tagVerifies(frame, len));
+}
+
+void test_state_frame_keyless_tag_is_zero(void) {
+  wisp::WispRoster r;
+  claimPaintDrift(r, 60000);
+  const uint8_t srcMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  uint8_t frame[lamp_protocol::ESPNOW_V2_FRAME_MAX];
+  std::memset(frame, 0xA5, sizeof(frame));
+  const size_t len = wisp::buildStateFrame(r, frame, sizeof(frame), 1, srcMac,
+                                           100, 120000, 0x01, true,
+                                           kDriftStartMs + 1000);
+  TEST_ASSERT_TRUE(len > lamp_protocol::AUTH_TAG_SIZE);
+  for (size_t i = len - lamp_protocol::AUTH_TAG_SIZE; i < len; ++i) {
+    TEST_ASSERT_EQUAL_UINT8(0, frame[i]);
+  }
+}
+
+// A buffer one byte short of the tag gets no frame at all, keyed or not.
+void test_state_frame_without_tag_room_drops(void) {
+  wisp::WispRoster r;
+  r.setSelfMac(kSelfMac);
+  auto lamp = obs(kLampX, -60);
+  r.recomputeClaims(&lamp, 1, /*nowMs=*/1000);
+  const uint8_t base[4] = {1, 2, 3, 4};
+  r.setLampPaint(kLampX, base, base);
+  const uint8_t srcMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  uint8_t frame[lamp_protocol::ESPNOW_V2_FRAME_MAX];
+  const size_t cap =
+      lamp_protocol::wispStateFrameSize(1) + 1 + lamp_protocol::AUTH_TAG_SIZE - 1;
+  TEST_ASSERT_EQUAL_size_t(0, wisp::buildStateFrame(r, frame, cap, 9, srcMac, 90,
+                                                    30000, 0, true, 1000));
+  ca::loadKeyForTest(kCommandKey);
+  TEST_ASSERT_EQUAL_size_t(0, wisp::buildStateFrame(r, frame, cap, 9, srcMac, 90,
+                                                    30000, 0, true, 1000));
+}
+
+// At the claim cap with every lamp fading, the record trailer leaves room for
+// the tag: every frame of the rotation is tagged, verifies and fits one v2
+// frame, and the records still read back.
+void test_state_frame_tagged_at_the_cap_fits(void) {
+  ca::loadKeyForTest(kCommandKey);
+  constexpr size_t n = wisp::WISP_ROSTER_MAX_LAMPS;
+  bool partial = false;
+  const size_t perFrame =
+      lamp_protocol::wispStateDriftFadeRecordsToSend(n, n, partial);
+  wisp::WispRoster r;
+  claimFleetDrifting(r, n);
+  static FleetFrame f;
+  for (size_t i = 0; i < 3; ++i) {
+    buildFleetFrame(r, kDriftStartMs + 1000 + 2000 * i, f);
+    TEST_ASSERT_TRUE(f.len <= lamp_protocol::ESPNOW_V2_FRAME_MAX);
+    TEST_ASSERT_TRUE(tagVerifies(f.buf, f.len));
+    size_t partials = 0;
+    TEST_ASSERT_EQUAL_size_t(perFrame, recordsIn(f, nullptr, partials));
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_single_wisp_claims_everything);
@@ -1270,5 +1380,10 @@ int main(int, char**) {
   RUN_TEST(test_state_record_time_left_clamps);
   RUN_TEST(test_state_records_past_scratch_mark_partial);
   RUN_TEST(test_state_rotation_covers_every_lamp_at_the_cap);
+  RUN_TEST(test_state_frame_tag_follows_count_byte);
+  RUN_TEST(test_state_frame_off_is_tagged);
+  RUN_TEST(test_state_frame_keyless_tag_is_zero);
+  RUN_TEST(test_state_frame_without_tag_room_drops);
+  RUN_TEST(test_state_frame_tagged_at_the_cap_fits);
   return UNITY_END();
 }

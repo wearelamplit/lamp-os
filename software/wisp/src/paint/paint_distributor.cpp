@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include <lampos/clock.hpp>
+#include <lampos/command_auth.hpp>
 
 #include "paint/current_palette.hpp"
 #include "paint/drift.hpp"
@@ -128,13 +129,16 @@ void PaintDistributor::sendBrightnessToPeer(const uint8_t mac[6]) {
   if (!mesh_) return;
   uint8_t srcMac[6] = {0};
   mesh_->getMac(srcMac);
-  uint8_t buf[lamp_protocol::OVERRIDE_BRIGHTNESS_FIXED_SIZE];
+  uint8_t buf[lamp_protocol::OVERRIDE_BRIGHTNESS_FIXED_SIZE +
+              lamp_protocol::AUTH_TAG_SIZE];
   const uint16_t seq = seqCounter_.next();
-  const size_t n = lamp_protocol::buildOverrideBrightness(
-      buf, sizeof(buf), seq, srcMac, mac,
-      lamp_protocol::OverrideSurface::BaseAndShade,
-      lamp_protocol::OverrideSource::Wisp,
-      kBrightnessFadeMs, brightness_);
+  const size_t n = lamp_protocol::command_auth::appendTag(
+      buf,
+      lamp_protocol::buildOverrideBrightness(
+          buf, sizeof(buf), seq, srcMac, mac,
+          lamp_protocol::OverrideSurface::BaseAndShade,
+          lamp_protocol::OverrideSource::Wisp, kBrightnessFadeMs, brightness_),
+      sizeof(buf));
   if (n) mesh_->send(mac, buf, n);
 #ifdef LAMP_DEBUG
   Serial.printf("[bright] send %u->%02X:%02X:%02X:%02X:%02X:%02X seq=%u\n",

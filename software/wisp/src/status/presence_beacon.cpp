@@ -7,6 +7,8 @@
 
 #include <cstring>
 
+#include <lampos/command_auth.hpp>
+
 #include "paint/current_palette.hpp"
 #include "net/mesh_link.hpp"
 #include "paint/paint_distributor.hpp"
@@ -128,7 +130,7 @@ void PresenceBeacon::emit() {
   const size_t carriedFwChannelLen = 0;
   const uint32_t carriedFwVersion = 0;
 
-  uint8_t buf[lamp_protocol::WISP_HELLO_MAX_SIZE];
+  uint8_t buf[lamp_protocol::WISP_HELLO_MAX_SIZE + lamp_protocol::AUTH_TAG_SIZE];
   size_t n = 0;
   uint16_t seq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
@@ -140,6 +142,7 @@ void PresenceBeacon::emit() {
       carriedFwChannel, carriedFwChannelLen,
       carriedFwVersion);
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
+  n = lamp_protocol::command_auth::appendTag(buf, n, sizeof(buf));
   if (!n) return;
   mesh_->broadcast(buf, n);
   const uint32_t helloMs = millis();
@@ -169,14 +172,19 @@ void PresenceBeacon::emitClaim(const uint8_t srcMac[6]) {
                        lamp_protocol::WISP_CLAIM_ENTRY_SIZE] = {0};
   const size_t entryCount =
       roster_->snapshotClaimsForBroadcast(claimEntries, sizeof(claimEntries));
-  uint8_t claimBuf[lamp_protocol::WISP_CLAIM_MAX_SIZE];
+  uint8_t claimBuf[lamp_protocol::WISP_CLAIM_MAX_SIZE +
+                   lamp_protocol::AUTH_TAG_SIZE];
   uint16_t claimSeq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
   claimSeq = seq_->next();
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
-  const size_t claimLen = lamp_protocol::buildWispClaim(
-      claimBuf, sizeof(claimBuf), claimSeq, srcMac,
-      entryCount > 0 ? claimEntries : nullptr, entryCount);
+  const size_t claimLen = lamp_protocol::command_auth::appendTag(
+      claimBuf,
+      lamp_protocol::buildWispClaim(claimBuf, sizeof(claimBuf), claimSeq,
+                                    srcMac,
+                                    entryCount > 0 ? claimEntries : nullptr,
+                                    entryCount),
+      sizeof(claimBuf));
   if (claimLen) {
     mesh_->broadcast(claimBuf, claimLen);
     queueResend(claimBuf, claimLen, kFatResends, millis());

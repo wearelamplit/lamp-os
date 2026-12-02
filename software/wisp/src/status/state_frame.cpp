@@ -1,5 +1,7 @@
 #include "status/state_frame.hpp"
 
+#include <lampos/command_auth.hpp>
+
 #include "fleet/wisp_roster.hpp"
 #include "wire/lamp_protocol.hpp"
 
@@ -29,9 +31,11 @@ size_t buildStateFrame(WispRoster& roster, uint8_t* buf, size_t bufLen,
       buf, bufLen, seq, srcMac, brightness, driftRateMs, presenceFlags,
       count > 0 ? entries : nullptr, count > 0 ? w : nullptr,
       static_cast<uint8_t>(count));
-  if (len == 0 || count == 0) return len;
-  return lamp_protocol::appendWispStateDriftFade(buf, bufLen, len, records,
-                                                 fades.count, fades.partial);
+  const size_t body =
+      len ? lamp_protocol::appendWispStateDriftFade(buf, bufLen, len, records,
+                                                    fades.count, fades.partial)
+          : 0;
+  return lamp_protocol::command_auth::appendTag(buf, body, bufLen);
 }
 
 }  // namespace wisp
