@@ -18,6 +18,7 @@
 #include <cstdint>
 
 #include "version.hpp"
+#include "status/tagged_frames.hpp"
 #include "wire/lamp_protocol.hpp"
 
 #if defined(ARDUINO) || defined(ESP_PLATFORM)
@@ -158,8 +159,8 @@ class PresenceBeacon {
   struct ResendSlot {
     // A tagged CLAIM is the largest resent frame; STATE is not resent (too
     // big, and it re-covers on its own cadence).
-    uint8_t  frame[lamp_protocol::WISP_CLAIM_MAX_SIZE +
-                   lamp_protocol::AUTH_TAG_SIZE];
+    static_assert(kTaggedClaimMax >= kTaggedHelloMax, "resend slot holds HELLO");
+    uint8_t  frame[kTaggedClaimMax];
     uint16_t len = 0;
     uint8_t  remaining = 0;
     uint32_t nextMs = 0;

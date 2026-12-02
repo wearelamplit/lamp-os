@@ -2,6 +2,7 @@
 #include <cstring>
 #include <lampos/command_auth.hpp>
 
+#include "status/tagged_frames.hpp"
 #include "wire/lamp_protocol.hpp"
 
 using namespace lamp_protocol;
@@ -14,12 +15,9 @@ static const uint8_t kKey[32] = {7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2,
 void setUp() { ca::clearKeyForTest(); }
 void tearDown() { ca::clearKeyForTest(); }
 
-// The HELLO the wisp sends: the built frame, then the tag (presence_beacon).
+// The HELLO the wisp sends (presence_beacon).
 static size_t buildTaggedHello(uint8_t* buf, size_t cap) {
-  return ca::appendTag(buf,
-                       buildWispHello(buf, cap, 7, kMac, 0x00010000u, 0x02,
-                                      "abcd", 4, nullptr, 0, 0),
-                       cap);
+  return wisp::buildTaggedHello(buf, cap, 7, kMac, 0x00010000u, 0x02, "abcd", 4);
 }
 
 // FIXED_SIZE is insufficient for the v0x05 tlv_count trailer.
