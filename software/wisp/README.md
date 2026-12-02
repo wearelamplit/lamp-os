@@ -81,6 +81,10 @@ What differs from the C6 wisp:
 - PSRAM is on (the N16R8 board definition), so the heap is larger than the C6's.
 - Its own signed release image. Each release publishes `wisp-firmware-s3eth-signed.bin` beside the C6's `wisp-firmware-signed.bin`, signed the same way. `BOARD=s3eth PORT=/dev/cu.usbmodem… npm run wisp:flash:release` flashes it (`BOARD` defaults to `c6`). The script refuses an image whose header names another chip than `BOARD`'s, and it passes esptool `--chip` for `BOARD`, so esptool refuses a connected board of the other chip. The second-stage bootloader checks the chip id in an app image too, so a C6 image never runs on an S3 or the reverse. No path delivers firmware to a wisp over the air; lamps take only images whose LSIG channel carries their own `{type}-` prefix, and a wisp image's channel has none.
 
+## Command key
+
+A signed wisp tags every message it sends with the fleet's command key, the 8-byte tag lamps already put on `MSG_EVENT` and `MSG_COMMAND` (see `command_auth` in [`docs/dev/networking.md`](../../docs/dev/networking.md)). The release images (`npm run wisp:flash:release`, both boards) are built keyed in CI. A beta or stable build, local or CI, takes the key from `LAMP_COMMAND_KEY_HEX` or `~/.lamp-os-command-key.hex` and fails without one. A dev build (`wisp:build`, `wisp:flash`, the `:s3eth` pair) runs keyless and writes a zero tag. The boot log says which: `[auth] command key: present` or `absent`.
+
 ## How the user talks to it
 
 Wisp takes no BLE connections: its only BLE is the non-connectable stage beacon that hands pre-mesh lamps the softAP credentials. The app talks to wisp via any nearby lamp acting as a proxy: the lamp surfaces wisp's last-overheard `MSG_WISP_HELLO` on a BLE characteristic, and forwards ops back to wisp over the mesh. WiFi credentials are configured the same way — out of the box, flash wisp once over USB and configure it from the app.

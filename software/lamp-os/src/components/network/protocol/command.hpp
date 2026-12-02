@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include <lampos/protocol/header.hpp>
 #include <lampos/protocol/lamp_protocol.hpp>
 
@@ -18,7 +18,7 @@
 //    6    6    sourceMac
 //   12    6    targetMac
 //   18    N    payload (ExpressionInvocation JSON)
-//  18+N   8    command_auth tag (HMAC-SHA256 trailer; see command_auth.hpp)
+//  18+N   8    command_auth tag (HMAC-SHA256 trailer; see lampos/command_auth.hpp)
 //
 // No gossip relay. addressedToUs filter on recv (single-hop, physically nearby).
 
@@ -63,6 +63,16 @@ inline size_t buildCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
   std::memcpy(&buf[12], targetMac, 6);
   std::memcpy(&buf[COMMAND_FIXED_SIZE], payload, payloadLen);
   return total;
+}
+
+// buildCommand, then the command-key tag. Returns 0 when either fails.
+inline size_t buildTaggedCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
+                                 const uint8_t sourceMac[6],
+                                 const uint8_t targetMac[6],
+                                 const uint8_t* payload, size_t payloadLen) {
+  return command_auth::appendTag(
+      buf, buildCommand(buf, bufLen, seq, sourceMac, targetMac, payload, payloadLen),
+      bufLen);
 }
 
 // Parse a MSG_COMMAND frame. `out.payload` / `out.tag` point into `data`; valid

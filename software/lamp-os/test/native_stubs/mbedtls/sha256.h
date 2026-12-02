@@ -25,6 +25,10 @@ typedef struct {
 
 namespace mbedtls_sha256_stub_detail {
 
+// Test seam: while set, mbedtls_sha256_starts fails, so a test can drive a
+// caller's mbedTLS-error path. Every test that sets it clears it.
+inline bool failStarts = false;
+
 constexpr uint32_t kInitState[8] = {
     0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
@@ -108,6 +112,7 @@ inline void mbedtls_sha256_free(mbedtls_sha256_context* ctx) {
 
 inline int mbedtls_sha256_starts(mbedtls_sha256_context* ctx, int is224) {
   if (is224) return -1;  // production only uses SHA-256
+  if (mbedtls_sha256_stub_detail::failStarts) return -1;
   ctx->datalen = 0;
   ctx->bitlen = 0;
   for (int i = 0; i < 8; ++i)

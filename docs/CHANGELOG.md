@@ -17,6 +17,13 @@ Changed; the commits hold the detail.
   `c6`, and the script refuses an image built for another chip.
 - **The S3-ETH wisp drives the LED ring on GPIO 1**, the C6 wisp's ring pin;
   the board's own WS2812 stays dark.
+- **The wisp signs every message it sends** with the command key on release
+  builds, both boards, the same tag lamps put on expression messages. A
+  release wisp built without the key fails to build. The boot log says
+  `[auth] command key: present` or `absent`. Lamps of every version read the
+  signed messages as before. With 58 or more lamps fading at once, each
+  lamp's fade timing reaches it a little less often (every lamp within about
+  68 s at 100 lamps, from 50 s). Needs the wisp reflashed.
 
 ### Fixed
 - **The wisp's own-address filter for control ops holds across two cores**

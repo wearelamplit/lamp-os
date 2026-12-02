@@ -1,5 +1,5 @@
 // Native-host tests for command_auth (the HMAC-SHA256 trailer on MSG_EVENT /
-// MSG_COMMAND). Uses the loadKeyForTest / clearKeyForTest seams to exercise
+// MSG_COMMAND and the wisp's frames). Uses the loadKeyForTest / clearKeyForTest seams to exercise
 // both the keyed and keyless paths from one binary.
 //
 // Pins:
@@ -7,18 +7,20 @@
 //   2. keyed verify() passes on a good tag, fails on a tampered body or tag.
 //   3. keyless => appendTag writes zeros, verify() returns true (permissive).
 //   4. EVENT / COMMAND MAX_PAYLOAD + tag fits in the 250-byte frame budget.
+//   5. appendTag returns 0 on no body, a short buffer or a keyed HMAC failure.
+//   6. loadKeyHex / initFromBuild load the key or leave the module keyless.
 
 #include <unity.h>
 
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
+
+#include <lampos/command_auth.hpp>
+#include <mbedtls/sha256.h>
 
 #include "components/network/protocol/command.hpp"
 #include "components/network/protocol/event.hpp"
-
-// Native tests don't build src/; compile the real implementation into this TU.
-// The <mbedtls/sha256.h> it includes resolves to test/native_stubs.
-#include "../../src/components/network/protocol/command_auth.cpp"
 
 namespace lp = lamp_protocol;
 namespace ca = lamp_protocol::command_auth;
@@ -33,7 +35,10 @@ static const uint8_t kKey[32] = {
     0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
 
 void setUp(void) { ca::clearKeyForTest(); }
-void tearDown(void) { ca::clearKeyForTest(); }
+void tearDown(void) {
+  ca::clearKeyForTest();
+  mbedtls_sha256_stub_detail::failStarts = false;
+}
 
 // --- Round-trip ---
 
@@ -167,6 +172,103 @@ void test_tag_matches_rfc4231_case1() {
   TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, buf + 8, ca::TAG_SIZE);
 }
 
+// --- appendTag refuses rather than send an untagged or zero-tagged frame ---
+
+void test_appendtag_short_buffer_returns_zero() {
+  const uint8_t body[5] = {1, 2, 3, 4, 5};
+  uint8_t buf[sizeof(body) + ca::TAG_SIZE];
+  for (const bool keyed : {true, false}) {
+    if (keyed) ca::loadKeyForTest(kKey); else ca::clearKeyForTest();
+    std::memcpy(buf, body, sizeof(body));
+    TEST_ASSERT_EQUAL_UINT32(0, ca::appendTag(buf, sizeof(body), sizeof(buf) - 1));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(buf), ca::appendTag(buf, sizeof(body), sizeof(buf)));
+  }
+}
+
+// A failed builder's 0 chains straight through, so a caller tags and checks once.
+void test_appendtag_empty_body_returns_zero() {
+  uint8_t buf[32] = {};
+  ca::loadKeyForTest(kKey);
+  TEST_ASSERT_EQUAL_UINT32(0, ca::appendTag(buf, 0, sizeof(buf)));
+  ca::clearKeyForTest();
+  TEST_ASSERT_EQUAL_UINT32(0, ca::appendTag(buf, 0, sizeof(buf)));
+  TEST_ASSERT_EQUAL_UINT32(0, ca::appendTag(nullptr, 4, sizeof(buf)));
+}
+
+void test_keyed_hmac_failure_returns_zero() {
+  uint8_t buf[4 + ca::TAG_SIZE] = {1, 2, 3, 4};
+  ca::loadKeyForTest(kKey);
+  mbedtls_sha256_stub_detail::failStarts = true;
+  TEST_ASSERT_EQUAL_UINT32(0, ca::appendTag(buf, 4, sizeof(buf)));
+  // Keyless needs no HMAC: it still writes its zero tag.
+  ca::clearKeyForTest();
+  TEST_ASSERT_EQUAL_UINT32(sizeof(buf), ca::appendTag(buf, 4, sizeof(buf)));
+  mbedtls_sha256_stub_detail::failStarts = false;
+}
+
+// --- Key loading ---
+
+// RFC 4231 case 1's key (twenty 0x0b) zero-padded to 32 bytes, as hex.
+static const char kRfcKeyHex[] =
+    "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+    "000000000000000000000000";
+
+void test_load_key_hex_yields_rfc4231_case1_tag() {
+  TEST_ASSERT_TRUE(ca::loadKeyHex(kRfcKeyHex));
+  TEST_ASSERT_TRUE(ca::enabled());
+  uint8_t buf[8 + ca::TAG_SIZE] = {'H', 'i', ' ', 'T', 'h', 'e', 'r', 'e'};
+  TEST_ASSERT_EQUAL(8 + ca::TAG_SIZE, ca::appendTag(buf, 8, sizeof(buf)));
+  const uint8_t expected[ca::TAG_SIZE] = {0xb0, 0x34, 0x4c, 0x61,
+                                          0xd8, 0xdb, 0x38, 0x53};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, buf + 8, ca::TAG_SIZE);
+}
+
+void test_load_key_hex_rejects_malformed() {
+  char hex[sizeof(kRfcKeyHex)];
+  std::memcpy(hex, kRfcKeyHex, sizeof(hex));
+  hex[17] = 'g';
+  ca::loadKeyForTest(kKey);
+  TEST_ASSERT_FALSE(ca::loadKeyHex(hex));
+  TEST_ASSERT_FALSE(ca::enabled());
+  hex[17] = 'b';
+  hex[sizeof(hex) - 2] = '\0';  // 63 chars
+  TEST_ASSERT_FALSE(ca::loadKeyHex(hex));
+  char longHex[sizeof(kRfcKeyHex) + 2];
+  std::memcpy(longHex, kRfcKeyHex, sizeof(kRfcKeyHex) - 1);
+  std::memcpy(longHex + sizeof(kRfcKeyHex) - 1, "00", 3);  // 66 chars
+  TEST_ASSERT_FALSE(ca::loadKeyHex(longHex));
+  TEST_ASSERT_FALSE(ca::loadKeyHex(nullptr));
+  TEST_ASSERT_FALSE(ca::enabled());
+}
+
+// The native build defines no LAMP_COMMAND_KEY_HEX: a dev build runs keyless.
+void test_init_from_build_without_key_is_keyless() {
+  ca::loadKeyForTest(kKey);
+  TEST_ASSERT_FALSE(ca::initFromBuild());
+  TEST_ASSERT_FALSE(ca::enabled());
+}
+
+// The frames sendCommand and sendEvent send: tagged when the HMAC runs, and
+// no frame at all when it fails.
+void test_tagged_command_and_event_drop_on_hmac_failure() {
+  static uint8_t buf[lp::COMMAND_FIXED_SIZE + lp::COMMAND_MAX_PAYLOAD +
+                     lp::COMMAND_TAG_SIZE];
+  const uint8_t pay[] = {'{', '}'};
+  ca::loadKeyForTest(kKey);
+  const size_t cmd = lp::buildTaggedCommand(buf, sizeof(buf), 3, kSrc, kTarget,
+                                            pay, sizeof(pay));
+  TEST_ASSERT_EQUAL_UINT32(lp::COMMAND_FIXED_SIZE + sizeof(pay) + ca::TAG_SIZE, cmd);
+  TEST_ASSERT_TRUE(ca::verify(buf, cmd - ca::TAG_SIZE, buf + cmd - ca::TAG_SIZE));
+  const size_t evt = lp::buildTaggedEvent(buf, sizeof(buf), 4, kSrc, pay, sizeof(pay));
+  TEST_ASSERT_EQUAL_UINT32(lp::EVENT_FIXED_SIZE + sizeof(pay) + ca::TAG_SIZE, evt);
+  TEST_ASSERT_TRUE(ca::verify(buf, evt - ca::TAG_SIZE, buf + evt - ca::TAG_SIZE));
+  mbedtls_sha256_stub_detail::failStarts = true;
+  TEST_ASSERT_EQUAL_UINT32(0, lp::buildTaggedCommand(buf, sizeof(buf), 3, kSrc,
+                                                     kTarget, pay, sizeof(pay)));
+  TEST_ASSERT_EQUAL_UINT32(0, lp::buildTaggedEvent(buf, sizeof(buf), 4, kSrc, pay,
+                                                   sizeof(pay)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_event_roundtrip_tag_stripped);
@@ -178,5 +280,12 @@ int main() {
   RUN_TEST(test_event_max_payload_fits);
   RUN_TEST(test_command_max_payload_fits);
   RUN_TEST(test_tag_matches_rfc4231_case1);
+  RUN_TEST(test_appendtag_short_buffer_returns_zero);
+  RUN_TEST(test_appendtag_empty_body_returns_zero);
+  RUN_TEST(test_keyed_hmac_failure_returns_zero);
+  RUN_TEST(test_load_key_hex_yields_rfc4231_case1_tag);
+  RUN_TEST(test_load_key_hex_rejects_malformed);
+  RUN_TEST(test_init_from_build_without_key_is_keyless);
+  RUN_TEST(test_tagged_command_and_event_drop_on_hmac_failure);
   return UNITY_END();
 }

@@ -47,6 +47,15 @@
 //              Fixed prefix WISP_PAINT_FIXED_PREFIX = 13. The whole painted set
 //              rides one v2 frame; no windowing.
 //
+// Every frame a wisp sends (HELLO, CLAIM, PALETTE, STATE, and its
+// OVERRIDE_BRIGHTNESS and wispStatus/wispConfig CONTROL_OPs) ends in the
+// AUTH_TAG_SIZE command-key tag after every field below: HMAC-SHA256 over all
+// preceding bytes, or zeros from a keyless wisp (lampos/command_auth.hpp). The
+// parsers here read by `len <` checks and never see it. The framing keeps it
+// out of every field: HELLO always writes its TLV count byte, STATE writes its
+// count byte whenever it has a W plane, and PALETTE and STATE always send the
+// W plane when count > 0, so the tag never reads as a short W plane or a TLV.
+//
 // MSG_WISP_STATE (0x28), declarative per-lamp state broadcast (MAX_SIZE == 1461):
 //    0    6    header
 //    6    6    sourceMac
@@ -63,7 +72,8 @@
 //              WISP_STATE_TLV_DRIFT_FADE (0x10): drift fade records, 11 B each;
 //              WISP_STATE_TLV_DRIFT_FADE_PARTIAL (0x11, len 0): the records
 //              cover only some fading entries. Parsers that stop at the W plane
-//              ignore it.
+//              ignore it. Count, records and mark fit WISP_STATE_BODY_MAX (1462),
+//              leaving room for the tag.
 
 namespace lamp_protocol {
 
@@ -149,6 +159,17 @@ static_assert(WISP_STATE_FIXED_PREFIX == 19,
               "WISP_STATE prefix is header(6)+mac(6)+brightness(1)+drift(4)+presence(1)+count(1)");
 static_assert(WISP_STATE_MAX_SIZE <= ESPNOW_V2_FRAME_MAX,
               "MSG_WISP_STATE exceeds ESP-NOW v2 frame cap");
+// The most a STATE carries before its command-key tag. The TLV trailer, its
+// count byte included, fits under it; at WISP_STATE_MAX_ENTRIES the count
+// byte and the tag fill the frame exactly.
+constexpr size_t WISP_STATE_BODY_MAX = ESPNOW_V2_FRAME_MAX - AUTH_TAG_SIZE;
+
+// The largest wisp frame a lamp relays: a tagged PALETTE (HELLO is smaller).
+constexpr size_t WISP_RELAY_FRAME_MAX = WISP_PALETTE_MAX_SIZE + AUTH_TAG_SIZE;
+static_assert(WISP_HELLO_MAX_SIZE <= WISP_PALETTE_MAX_SIZE,
+              "the relay slot sizes to PALETTE");
+static_assert(WISP_STATE_MAX_SIZE + 1 <= WISP_STATE_BODY_MAX,
+              "a full STATE must fit its TLV count byte and command-key tag");
 
 // MSG_WISP_STATE TLV trailer, HELLO-shaped. Its type ids sit outside HELLO's
 // 0x01..0x07 so one 1-byte registry stays unambiguous across both.
@@ -191,13 +212,15 @@ constexpr size_t wispStateDriftFadeFit(size_t room, bool partial) {
 
 // How many of `fading` records a STATE frame of `count` entries carries: all
 // of them when they fit one frame, else as many as fit beside the PARTIAL
-// mark, with `partial` set.
+// mark, with `partial` set. Where not even the mark fits (103 entries), none,
+// unmarked: the count byte alone, which reads as no fade.
 constexpr size_t wispStateDriftFadeRecordsToSend(size_t count, size_t fading,
                                                  bool& partial) {
   partial = false;
   if (fading == 0 || count > WISP_STATE_MAX_ENTRIES) return 0;
-  const size_t room = ESPNOW_V2_FRAME_MAX - wispStateFrameSize(count);
+  const size_t room = WISP_STATE_BODY_MAX - wispStateFrameSize(count);
   if (wispStateDriftFadeTrailerSize(fading, false) <= room) return fading;
+  if (wispStateDriftFadeTrailerSize(0, true) > room) return 0;
   partial = true;
   const size_t k = wispStateDriftFadeFit(room, true);
   return k < fading ? k : fading;
@@ -208,7 +231,7 @@ constexpr size_t wispStateDriftFadeMaxRecords() {
   size_t best = 0;
   for (size_t n = 0; n <= WISP_STATE_MAX_ENTRIES; ++n) {
     const size_t fit =
-        wispStateDriftFadeFit(ESPNOW_V2_FRAME_MAX - wispStateFrameSize(n), false);
+        wispStateDriftFadeFit(WISP_STATE_BODY_MAX - wispStateFrameSize(n), false);
     const size_t k = fit < n ? fit : n;
     if (k > best) best = k;
   }
@@ -486,22 +509,29 @@ inline bool parseWispState(const uint8_t* data, size_t len, ParsedWispState& out
   return true;
 }
 
-// Append the drift fade trailer to a STATE frame of `frameLen` bytes that ends
-// in its W plane: `recordCount` packed records, and the PARTIAL mark when
-// `partial`. Returns the new length; `frameLen` unchanged when there is
-// nothing to add, the frame has no W plane, or the trailer would not fit
-// `bufLen` or one v2 frame.
+// Append the TLV trailer to a STATE frame of `frameLen` bytes that ends in its
+// W plane: `recordCount` packed drift fade records, and the PARTIAL mark when
+// `partial`. Null `records` adds none. With nothing to add, or when the
+// records and mark would not fit `bufLen` or WISP_STATE_BODY_MAX, it writes
+// the count byte alone (0), which reads as no fade, as a frame without a
+// trailer does. The count byte keeps a command-key tag after it from reading
+// as a TLV to a parser that walks the trailer. Returns the new length; `frameLen` unchanged when the frame has no
+// W plane or not even the count byte fits.
 inline size_t appendWispStateDriftFade(uint8_t* buf, size_t bufLen,
                                        size_t frameLen, const uint8_t* records,
                                        size_t recordCount, bool partial) {
   if (!buf || frameLen < WISP_STATE_FIXED_PREFIX) return frameLen;
-  if (recordCount == 0 && !partial) return frameLen;
-  if (recordCount > 0 && !records) return frameLen;
+  if (!records) recordCount = 0;
   const uint8_t count = buf[18];
   if (count == 0 || frameLen != wispStateFrameSize(count)) return frameLen;
+  const size_t cap = bufLen < WISP_STATE_BODY_MAX ? bufLen : WISP_STATE_BODY_MAX;
+  if (frameLen + wispStateDriftFadeTrailerSize(recordCount, partial) > cap) {
+    recordCount = 0;
+    partial = false;
+  }
   const size_t total =
       frameLen + wispStateDriftFadeTrailerSize(recordCount, partial);
-  if (total > bufLen || total > ESPNOW_V2_FRAME_MAX) return frameLen;
+  if (total > cap) return frameLen;
   uint8_t* p = &buf[frameLen];
   uint8_t* tlvCount = p++;
   *tlvCount = 0;

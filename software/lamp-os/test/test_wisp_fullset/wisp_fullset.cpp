@@ -499,14 +499,79 @@ void test_state_trailer_needs_w_plane() {
                                       entries, nullptr, 3);
   TEST_ASSERT_EQUAL_UINT32(n, lp::appendWispStateDriftFade(buf, sizeof(buf), n,
                                                            recs, 1, false));
-  // Nor is a trailer appended past a frame's room.
+  // Nor is a record appended past a frame's room: the count byte alone is,
+  // and with no room for that, nothing.
   const size_t withW = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000,
                                           0, entries, entries, 3);
+  TEST_ASSERT_EQUAL_UINT32(withW + 1, lp::appendWispStateDriftFade(
+                                          buf, withW + 2, withW, recs, 1, false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[withW]);
   TEST_ASSERT_EQUAL_UINT32(withW, lp::appendWispStateDriftFade(
-                                      buf, withW + 2, withW, recs, 1, false));
+                                      buf, withW, withW, recs, 1, false));
 }
 
-// A roomy buffer still never takes a frame past one v2 frame.
+// With nothing to add, a frame with a W plane gains its TLV count byte alone;
+// a frame without one gains nothing.
+void test_state_trailer_count_byte_alone() {
+  uint8_t entries[3 * lp::WISP_STATE_ENTRY_SIZE];
+  fillPattern(entries, sizeof(entries), 5, 1);
+  uint8_t buf[lp::ESPNOW_V2_FRAME_MAX];
+  std::memset(buf, 0xA5, sizeof(buf));
+  const size_t withW = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000, 0,
+                                          entries, entries, 3);
+  TEST_ASSERT_EQUAL_UINT32(withW + 1, lp::appendWispStateDriftFade(
+                                          buf, sizeof(buf), withW, nullptr, 0, false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[withW]);
+  lp::ParsedWispState ws{};
+  TEST_ASSERT_TRUE(lp::parseWispState(buf, withW + 1, ws));
+  TEST_ASSERT_EQUAL_UINT32(1, ws.trailerLen);
+  // Records asked for without a buffer to read them from count as none.
+  buf[withW] = 0xA5;
+  TEST_ASSERT_EQUAL_UINT32(withW + 1, lp::appendWispStateDriftFade(
+                                          buf, sizeof(buf), withW, nullptr, 2, false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[withW]);
+  TEST_ASSERT_EQUAL_UINT32(
+      withW + lp::wispStateDriftFadeTrailerSize(0, true),
+      lp::appendWispStateDriftFade(buf, sizeof(buf), withW, nullptr, 2, true));
+  TEST_ASSERT_EQUAL_UINT8(1, buf[withW]);
+
+  const size_t noW = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000, 0,
+                                        entries, nullptr, 3);
+  TEST_ASSERT_EQUAL_UINT32(noW, lp::appendWispStateDriftFade(buf, sizeof(buf), noW,
+                                                             nullptr, 0, false));
+  const size_t none = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000, 0,
+                                         nullptr, nullptr, 0);
+  TEST_ASSERT_EQUAL_UINT32(none, lp::appendWispStateDriftFade(buf, sizeof(buf), none,
+                                                              nullptr, 0, false));
+}
+
+// A trailer that fits the v2 frame but leaves no room for the command-key tag
+// is refused for the count byte alone: 101 entries and 3 records make 1469
+// bytes. The planner sends fewer, marked partial.
+void test_state_trailer_leaves_room_for_tag() {
+  static uint8_t entries[lp::WISP_STATE_MAX_ENTRIES * lp::WISP_STATE_ENTRY_SIZE];
+  static uint8_t w[lp::WISP_STATE_MAX_ENTRIES * lp::WISP_STATE_W_SIZE];
+  uint8_t recs[3 * lp::WISP_STATE_DRIFT_FADE_RECORD_SIZE];
+  fillRecords(recs, 3, 0);
+  static uint8_t buf[lp::ESPNOW_V2_FRAME_MAX];
+  const size_t n = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000, 0,
+                                      entries, w, 101);
+  const size_t untagged = n + lp::wispStateDriftFadeTrailerSize(3, false);
+  TEST_ASSERT_EQUAL_UINT32(1469, untagged);
+  buf[n] = 0xA5;
+  TEST_ASSERT_EQUAL_UINT32(n + 1, lp::appendWispStateDriftFade(buf, sizeof(buf), n,
+                                                               recs, 3, false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[n]);
+  bool partial = false;
+  const size_t k = lp::wispStateDriftFadeRecordsToSend(101, 3, partial);
+  TEST_ASSERT_TRUE(partial);
+  TEST_ASSERT_TRUE(n + lp::wispStateDriftFadeTrailerSize(k, true) +
+                       lp::AUTH_TAG_SIZE <=
+                   lp::ESPNOW_V2_FRAME_MAX);
+}
+
+// A roomy buffer still never takes a frame past one v2 frame less the tag:
+// records that would, give way to the count byte alone.
 void test_state_trailer_never_exceeds_v2_frame() {
   static uint8_t entries[lp::WISP_STATE_MAX_ENTRIES * lp::WISP_STATE_ENTRY_SIZE];
   static uint8_t w[lp::WISP_STATE_MAX_ENTRIES * lp::WISP_STATE_W_SIZE];
@@ -520,9 +585,10 @@ void test_state_trailer_never_exceeds_v2_frame() {
                            lp::WISP_STATE_DRIFT_FADE_MAX_RECORDS, false) <
                    sizeof(buf));
   TEST_ASSERT_EQUAL_UINT32(
-      n, lp::appendWispStateDriftFade(buf, sizeof(buf), n, recs,
-                                      lp::WISP_STATE_DRIFT_FADE_MAX_RECORDS,
-                                      false));
+      n + 1, lp::appendWispStateDriftFade(buf, sizeof(buf), n, recs,
+                                          lp::WISP_STATE_DRIFT_FADE_MAX_RECORDS,
+                                          false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[n]);
 }
 
 void test_state_fit_line() {
@@ -531,29 +597,42 @@ void test_state_fit_line() {
   TEST_ASSERT_EQUAL_UINT32(fit, lp::wispStateDriftFadeRecordsToSend(fit, fit, partial));
   TEST_ASSERT_FALSE(partial);
   TEST_ASSERT_TRUE(lp::wispStateFrameSize(fit) +
-                       lp::wispStateDriftFadeTrailerSize(fit, false) <=
+                       lp::wispStateDriftFadeTrailerSize(fit, false) + lp::AUTH_TAG_SIZE <=
                    lp::ESPNOW_V2_FRAME_MAX);
   const size_t over = lp::wispStateDriftFadeRecordsToSend(fit + 1, fit + 1, partial);
   TEST_ASSERT_TRUE(partial);
   TEST_ASSERT_TRUE(over < fit + 1);
   TEST_ASSERT_TRUE(lp::wispStateFrameSize(fit + 1) +
-                       lp::wispStateDriftFadeTrailerSize(fit + 1, false) >
+                       lp::wispStateDriftFadeTrailerSize(fit + 1, false) + lp::AUTH_TAG_SIZE >
                    lp::ESPNOW_V2_FRAME_MAX);
-  // Every entry count up to the cap, every fading count: the frame fits.
+  // Every entry count up to the cap, every fading count: the frame and its
+  // command-key tag fit.
   for (size_t n = 0; n <= lp::WISP_STATE_MAX_ENTRIES; ++n) {
     for (size_t fading = 0; fading <= n; ++fading) {
       const size_t k = lp::wispStateDriftFadeRecordsToSend(n, fading, partial);
+      // Past 102 entries not even the PARTIAL mark fits beside the tag.
+      if (lp::wispStateFrameSize(n) + lp::wispStateDriftFadeTrailerSize(0, true) +
+              lp::AUTH_TAG_SIZE >
+          lp::ESPNOW_V2_FRAME_MAX) {
+        TEST_ASSERT_EQUAL_UINT32(0, k);
+        TEST_ASSERT_FALSE(partial);
+        TEST_ASSERT_TRUE(lp::wispStateFrameSize(n) + 1 + lp::AUTH_TAG_SIZE <=
+                         lp::ESPNOW_V2_FRAME_MAX);
+        continue;
+      }
       TEST_ASSERT_TRUE(k <= fading);
       TEST_ASSERT_TRUE(k <= lp::WISP_STATE_DRIFT_FADE_MAX_RECORDS);
       TEST_ASSERT_EQUAL(k < fading, partial);
       if (k == 0 && !partial) continue;
       TEST_ASSERT_TRUE(lp::wispStateFrameSize(n) +
-                           lp::wispStateDriftFadeTrailerSize(k, partial) <=
+                           lp::wispStateDriftFadeTrailerSize(k, partial) +
+                           lp::AUTH_TAG_SIZE <=
                        lp::ESPNOW_V2_FRAME_MAX);
       // One more record would not have fit.
       if (partial) {
         TEST_ASSERT_TRUE(lp::wispStateFrameSize(n) +
-                             lp::wispStateDriftFadeTrailerSize(k + 1, true) >
+                             lp::wispStateDriftFadeTrailerSize(k + 1, true) +
+                             lp::AUTH_TAG_SIZE >
                          lp::ESPNOW_V2_FRAME_MAX);
       }
     }
@@ -584,6 +663,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_state_malformed_trailer_reads_none);
   RUN_TEST(test_state_unknown_trailer_tlv_skipped);
   RUN_TEST(test_state_trailer_needs_w_plane);
+  RUN_TEST(test_state_trailer_count_byte_alone);
+  RUN_TEST(test_state_trailer_leaves_room_for_tag);
   RUN_TEST(test_state_trailer_never_exceeds_v2_frame);
   RUN_TEST(test_state_fit_line);
   return UNITY_END();

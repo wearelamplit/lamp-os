@@ -10,7 +10,7 @@
 #include "components/firmware/fs_ota.hpp"
 #include "components/network/mesh/frame_admission.hpp"
 #include "components/network/mesh/proximity.hpp"
-#include "components/network/protocol/command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include "util/uptime.hpp"
 #include "version.hpp"
 
@@ -28,9 +28,10 @@ void MeshLink::onRecv(const uint8_t* mac, const uint8_t* data, size_t len,
 void MeshLink::begin(Config* cfg) {
   config_ = cfg;
   s_instance = this;
-  // Force init before the recv callback registers or any send runs, so the
-  // lazy path never writes s_key concurrently across the recv/send tasks.
-  lamp_protocol::command_auth::init();
+  // Load the key before the recv callback registers or any send runs: the
+  // recv and loop tasks read it without a lock.
+  const bool keyed = lamp_protocol::command_auth::initFromBuild();
+  Serial.printf("[auth] command key: %s\n", keyed ? "present" : "absent");
   if (!link_.begin(&MeshLink::onRecv)) {
     Serial.println("[show] ESP-NOW init failed");
     return;
@@ -135,11 +136,9 @@ bool MeshLink::sendCommand(const uint8_t targetMac[6],
   static uint8_t buf[lamp_protocol::COMMAND_FIXED_SIZE + lamp_protocol::COMMAND_MAX_PAYLOAD +
               lamp_protocol::COMMAND_TAG_SIZE];
   const uint16_t seq = commandSeq_.next();
-  const size_t n = lamp_protocol::buildCommand(buf, sizeof(buf), seq,
-                                               myMac_, targetMac,
-                                               invocationJson, len);
-  if (!n) return false;
-  const size_t framed = lamp_protocol::command_auth::appendTag(buf, n, sizeof(buf));
+  const size_t framed = lamp_protocol::buildTaggedCommand(
+      buf, sizeof(buf), seq, myMac_, targetMac, invocationJson, len);
+  if (!framed) return false;
   const uint32_t nowMs = millis();
   commandDedup_.record(myMac_, lamp_protocol::MSG_COMMAND, seq, nowMs);
   const bool ok = link_.broadcast(buf, framed);
@@ -158,10 +157,9 @@ bool MeshLink::sendEvent(const uint8_t* payloadJson, size_t len) {
   uint8_t buf[lamp_protocol::EVENT_FIXED_SIZE + lamp_protocol::EVENT_MAX_PAYLOAD +
               lamp_protocol::EVENT_TAG_SIZE];
   const uint16_t seq = eventSeq_.next();
-  const size_t n = lamp_protocol::buildEvent(buf, sizeof(buf), seq,
-                                             myMac_, payloadJson, len);
-  if (!n) return false;
-  const size_t framed = lamp_protocol::command_auth::appendTag(buf, n, sizeof(buf));
+  const size_t framed = lamp_protocol::buildTaggedEvent(buf, sizeof(buf), seq,
+                                                        myMac_, payloadJson, len);
+  if (!framed) return false;
   eventDedup_.record(myMac_, lamp_protocol::MSG_EVENT, seq, millis());
   return link_.broadcast(buf, framed);
 }
