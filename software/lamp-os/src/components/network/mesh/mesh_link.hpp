@@ -184,10 +184,12 @@ class MeshLink {
   HelloRelaySuppressor helloSuppressor_;
   // Staggered relays of the wisp's frames (control ops, WISP_HELLO,
   // WISP_PALETTE): one wisp has at most one control and two small frames
-  // pending per window, and the tables hold two wisps.
+  // pending per window, and the tables hold two wisps. A slot holds the frame
+  // with its command-key tag; an oversize frame relays inline.
   static_assert(lamp_protocol::WISP_HELLO_MAX_SIZE <= lamp_protocol::WISP_PALETTE_MAX_SIZE);
   RelayStagger<lamp_protocol::CONTROL_MAX_SIZE, 2> controlRelay_;
-  RelayStagger<lamp_protocol::WISP_PALETTE_MAX_SIZE, 4> wispRelay_;
+  RelayStagger<lamp_protocol::WISP_PALETTE_MAX_SIZE + lamp_protocol::AUTH_TAG_SIZE, 4>
+      wispRelay_;
   lamp_protocol::DedupRing<64> controlOpDedup_;
   // Per-type dedup. Each new MSG_* gets its own ring so a
   // CONTROL_OP seq doesn't accidentally suppress an OVERRIDE_COLORS seq
