@@ -511,8 +511,9 @@ inline bool parseWispState(const uint8_t* data, size_t len, ParsedWispState& out
 
 // Append the TLV trailer to a STATE frame of `frameLen` bytes that ends in its
 // W plane: `recordCount` packed drift fade records, and the PARTIAL mark when
-// `partial`. Null `records` adds none. With nothing to add, or when the records and mark would not fit
-// `bufLen` or WISP_STATE_BODY_MAX, it writes the count byte alone (0), which
+// `partial`. Null `records` adds none. With nothing to add, or when the
+// records and mark would not fit `bufLen` or WISP_STATE_BODY_MAX, it writes
+// the count byte alone (0), which
 // reads as no fade, as a frame without a trailer does. The count byte keeps a
 // command-key tag after it from reading as a TLV to a parser that walks the
 // trailer. Returns the new length; `frameLen` unchanged when the frame has no

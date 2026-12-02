@@ -45,9 +45,11 @@ inline size_t buildTaggedClaim(uint8_t* buf, size_t cap, uint16_t seq,
       cap);
 }
 
+// A palette always carries its W plane, so the tag never reads as one.
 inline size_t buildTaggedPalette(uint8_t* buf, size_t cap, uint16_t seq,
                                  const uint8_t srcMac[6], const uint8_t* rgb,
                                  const uint8_t* w, size_t count) {
+  if (count > 0 && !w) return 0;
   return lamp_protocol::command_auth::appendTag(
       buf,
       lamp_protocol::buildWispPalette(buf, cap, seq, srcMac, rgb, w, count),

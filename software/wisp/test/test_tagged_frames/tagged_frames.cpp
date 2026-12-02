@@ -166,11 +166,25 @@ void test_one_byte_short_drops_the_frame() {
   }
 }
 
+// A palette without its W plane is no frame: the tag would read as W.
+void test_palette_without_w_plane_drops() {
+  fillInputs();
+  static uint8_t buf[wisp::kTaggedPaletteMax];
+  for (size_t count = 1; count <= 8; ++count) {
+    TEST_ASSERT_EQUAL_UINT(0, wisp::buildTaggedPalette(buf, sizeof(buf), 5, kSrc,
+                                                       gRgb, nullptr, count));
+  }
+  TEST_ASSERT_EQUAL_UINT(lp::WISP_PALETTE_FIXED_PREFIX + lp::AUTH_TAG_SIZE,
+                         wisp::buildTaggedPalette(buf, sizeof(buf), 5, kSrc,
+                                                  nullptr, nullptr, 0));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_every_frame_carries_a_verifying_tag);
   RUN_TEST(test_keyless_frames_carry_zero_tags);
   RUN_TEST(test_send_buffers_hold_the_largest_tagged_frame);
   RUN_TEST(test_one_byte_short_drops_the_frame);
+  RUN_TEST(test_palette_without_w_plane_drops);
   return UNITY_END();
 }
