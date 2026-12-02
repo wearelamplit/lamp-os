@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include <lampos/protocol/header.hpp>
 
 // MSG_EVENT (0x30).
@@ -16,7 +16,7 @@
 //    0    6    header (see header.hpp)
 //    6    6    sourceMac (who fired)
 //   12    N    payload (ExpressionInvocation JSON)
-//  12+N   8    command_auth tag (HMAC-SHA256 trailer; see command_auth.hpp)
+//  12+N   8    command_auth tag (HMAC-SHA256 trailer; see lampos/command_auth.hpp)
 
 namespace lamp_protocol {
 

@@ -1,0 +1,10 @@
+{
+  "name": "lampos-command-auth",
+  "version": "1.0.0",
+  "description": "Shared command-key HMAC-SHA256 tag (appendTag/verify) for lamp and wisp: authenticates MSG_EVENT/MSG_COMMAND and the wisp-to-lamp frames. Needs only <mbedtls/sha256.h>.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "libLDFMode": "chain"
+  }
+}

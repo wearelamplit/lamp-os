@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include <lampos/protocol/header.hpp>
 #include <lampos/protocol/lamp_protocol.hpp>
 
@@ -18,7 +18,7 @@
 //    6    6    sourceMac
 //   12    6    targetMac
 //   18    N    payload (ExpressionInvocation JSON)
-//  18+N   8    command_auth tag (HMAC-SHA256 trailer; see command_auth.hpp)
+//  18+N   8    command_auth tag (HMAC-SHA256 trailer; see lampos/command_auth.hpp)
 //
 // No gossip relay. addressedToUs filter on recv (single-hop, physically nearby).
 

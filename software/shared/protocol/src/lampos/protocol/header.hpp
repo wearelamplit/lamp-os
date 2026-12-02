@@ -168,6 +168,12 @@ constexpr size_t HEADER_SIZE = 6;
 // for the native test build.
 constexpr size_t ESPNOW_V2_FRAME_MAX = 1470;
 
+// The command-key tag a frame carries as its last bytes when it is
+// authenticated: HMAC-SHA256 over every byte before it, cut to this length
+// (lampos-command-auth). MSG_EVENT, MSG_COMMAND and every wisp-to-lamp frame
+// carry one; frame budgets reserve it.
+constexpr size_t AUTH_TAG_SIZE = 8;
+
 namespace detail {
 
 // Write the 6-byte header (magic + version + msgType + seq LE) to `buf`.
