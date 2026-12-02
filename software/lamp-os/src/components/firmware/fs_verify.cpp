@@ -50,7 +50,10 @@ bool LocalFsImage::offerable(uint32_t runningVersion) const {
 
 bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, bool serving,
                   bool (*unmount)(), const std::function<bool()>& erase) {
-  if (serving) return false;
+  // An Unreadable flag keeps the UI for the next boot that reads it.
+  if (serving || flag.state() == FsUnverifiedFlag::State::Unreadable) {
+    return false;
+  }
   if (!flag.set()) return false;
   local.invalidate();
   return unmount() && erase();

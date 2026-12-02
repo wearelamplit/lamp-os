@@ -279,7 +279,7 @@ void test_unmountable_or_unsigned_partition_is_wiped() {
   assertWipedNotPublished();
 }
 
-// S0-4: a clear that does not persist leaves the UI unmounted.
+// A clear that does not persist leaves the UI unmounted.
 void test_failed_clear_on_success_never_publishes() {
   g_flag.clearWorks = false;
   FsWrittenImage img = genuineImage();
@@ -421,7 +421,7 @@ void test_begin_write_sets_flag_invalidates_unmounts_then_erases() {
   TEST_ASSERT_NULL(local.digestPrefix());
 }
 
-// S0-4: a flag that cannot be set leaves the live UI mounted and advertised,
+// A flag that cannot be set leaves the live UI mounted and advertised,
 // and nothing is erased.
 void test_begin_write_refuses_when_flag_cannot_be_set() {
   g_flag.value = false;
@@ -481,7 +481,7 @@ FsPeer needsFsPeer() {
 }
 }  // namespace
 
-// S0-3: from the first erase on, through a failed verify and its wipe, the
+// From the first erase on, through a failed verify and its wipe, the
 // lamp offers nothing, even to a peer that needs an FS.
 void test_offer_nothing_from_first_erase_through_wipe() {
   g_flag.value = false;
@@ -546,7 +546,7 @@ void test_refresh_skips_unverified_partition() {
   TEST_ASSERT_EQUAL_INT(1, loads);
 }
 
-// BR6 shape: an offer with no digest never binds, so the image is wiped.
+// An offer with no digest never binds, so the image is wiped.
 void test_missing_offer_digest_is_wiped_not_published() {
   FsWrittenImage img = genuineImage();
   TEST_ASSERT_EQUAL(FwResultStatus::OfferShaMismatch, verify(img, nullptr));
@@ -578,7 +578,7 @@ void test_file_readers_released_before_effects() {
   TEST_ASSERT_EQUAL_UINT(0, filesAtWipe);
 }
 
-// RT1: SPIFFS lists an entry's type from flash but opens by name alone, so any
+// SPIFFS lists an entry's type from flash but opens by name alone, so any
 // entry the manifest would leave out fails the walk.
 void test_classify_accepts_only_hashed_assets_and_signature() {
   using lamp::firmware::classifyFsEntry;
@@ -611,8 +611,8 @@ void test_classify_accepts_only_hashed_assets_and_signature() {
   TEST_ASSERT_EQUAL(FsEntryKind::Reject, classifyFsEntry("", true, true, 10));
 }
 
-// Q7: while this lamp's FS distributor streams from the partition, a
-// replayed offer must not erase it out from under that stream.
+// While this lamp's FS distributor has an offer or stream in progress, a
+// replayed offer must not erase the partition out from under it.
 void test_begin_write_refuses_while_distributor_serving() {
   g_flag.value = false;
   LocalFsImage local = loadedImage(0x10);
@@ -642,6 +642,22 @@ void test_boot_with_unreadable_flag_keeps_partition_unmounted_unerased() {
   TEST_ASSERT_FALSE(lamp::firmware::needsFsImage(g_flag, local));
 }
 
+// An Unreadable flag keeps the UI for the next readable boot, so a replayed
+// offer erases nothing, even when NVS writes again.
+void test_begin_write_refuses_while_flag_unreadable() {
+  g_flag.value = false;
+  g_flag.unreadable = true;
+  LocalFsImage local;
+  const auto erase = countErase(local);
+
+  TEST_ASSERT_FALSE(lamp::firmware::beginFsWrite(
+      g_flag, local, /*serving=*/false, &countUnmount, erase));
+  TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
+  TEST_ASSERT_EQUAL_INT(0, g_unmounts);
+  TEST_ASSERT_EQUAL_INT(0, g_flag.sets);
+  TEST_ASSERT_TRUE(g_flag.unreadable);
+}
+
 // A lamp with no image asks for one when its flag reads, set or clear.
 void test_needs_fs_image_only_without_an_image_and_with_a_readable_flag() {
   LocalFsImage none;
@@ -652,8 +668,7 @@ void test_needs_fs_image_only_without_an_image_and_with_a_readable_flag() {
   TEST_ASSERT_FALSE(lamp::firmware::needsFsImage(g_flag, have));
 }
 
-// S0-4: a stored value that cannot be read cleanly reads Unreadable, never
-// Clear.
+// A stored value that cannot be read cleanly reads Unreadable, never Clear.
 void test_nvs_flag_fails_closed_on_read_errors() {
   lamp::firmware::NvsFsUnverifiedFlag absent;
   TEST_ASSERT_FALSE(absent.isSet());  // fresh lamp: no namespace
@@ -780,6 +795,7 @@ int main(int, char**) {
   RUN_TEST(test_begin_write_refuses_while_distributor_serving);
   RUN_TEST(test_boot_with_unreadable_flag_keeps_partition_unmounted_unerased);
   RUN_TEST(test_needs_fs_image_only_without_an_image_and_with_a_readable_flag);
+  RUN_TEST(test_begin_write_refuses_while_flag_unreadable);
   RUN_TEST(test_nvs_flag_fails_closed_on_read_errors);
   RUN_TEST(test_nvs_flag_write_is_durable_or_reports_failure);
   RUN_TEST(test_image_newer_than_cached_offer_is_not_offerable);

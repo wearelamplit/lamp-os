@@ -83,9 +83,9 @@ class NvsFsUnverifiedFlag final : public FsUnverifiedFlag {
 // The erase of an FS receive: marks the partition unverified, stops
 // advertising it, unmounts it and then runs `erase`. Returns false when any
 // step fails, and runs no later step. While `serving` (this lamp's FS
-// distributor is streaming from the partition) or when the flag cannot be
-// set, it touches nothing and the UI stays mounted and advertised; an unmount
-// that fails leaves the flag set.
+// distributor has an offer or stream in progress), while the flag is
+// Unreadable, or when the flag cannot be set, it touches nothing and the UI
+// stays as it was; an unmount that fails leaves the flag set.
 bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, bool serving,
                   bool (*unmount)(), const std::function<bool()>& erase);
 
