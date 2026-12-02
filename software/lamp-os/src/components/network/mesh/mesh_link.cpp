@@ -136,11 +136,8 @@ bool MeshLink::sendCommand(const uint8_t targetMac[6],
   static uint8_t buf[lamp_protocol::COMMAND_FIXED_SIZE + lamp_protocol::COMMAND_MAX_PAYLOAD +
               lamp_protocol::COMMAND_TAG_SIZE];
   const uint16_t seq = commandSeq_.next();
-  const size_t n = lamp_protocol::buildCommand(buf, sizeof(buf), seq,
-                                               myMac_, targetMac,
-                                               invocationJson, len);
-  if (!n) return false;
-  const size_t framed = lamp_protocol::command_auth::appendTag(buf, n, sizeof(buf));
+  const size_t framed = lamp_protocol::buildTaggedCommand(
+      buf, sizeof(buf), seq, myMac_, targetMac, invocationJson, len);
   if (!framed) return false;
   const uint32_t nowMs = millis();
   commandDedup_.record(myMac_, lamp_protocol::MSG_COMMAND, seq, nowMs);
@@ -160,10 +157,8 @@ bool MeshLink::sendEvent(const uint8_t* payloadJson, size_t len) {
   uint8_t buf[lamp_protocol::EVENT_FIXED_SIZE + lamp_protocol::EVENT_MAX_PAYLOAD +
               lamp_protocol::EVENT_TAG_SIZE];
   const uint16_t seq = eventSeq_.next();
-  const size_t n = lamp_protocol::buildEvent(buf, sizeof(buf), seq,
-                                             myMac_, payloadJson, len);
-  if (!n) return false;
-  const size_t framed = lamp_protocol::command_auth::appendTag(buf, n, sizeof(buf));
+  const size_t framed = lamp_protocol::buildTaggedEvent(buf, sizeof(buf), seq,
+                                                        myMac_, payloadJson, len);
   if (!framed) return false;
   eventDedup_.record(myMac_, lamp_protocol::MSG_EVENT, seq, millis());
   return link_.broadcast(buf, framed);

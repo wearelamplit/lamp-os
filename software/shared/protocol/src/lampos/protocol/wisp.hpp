@@ -163,6 +163,11 @@ static_assert(WISP_STATE_MAX_SIZE <= ESPNOW_V2_FRAME_MAX,
 // count byte included, fits under it; at WISP_STATE_MAX_ENTRIES the count
 // byte and the tag fill the frame exactly.
 constexpr size_t WISP_STATE_BODY_MAX = ESPNOW_V2_FRAME_MAX - AUTH_TAG_SIZE;
+
+// The largest wisp frame a lamp relays: a tagged PALETTE (HELLO is smaller).
+constexpr size_t WISP_RELAY_FRAME_MAX = WISP_PALETTE_MAX_SIZE + AUTH_TAG_SIZE;
+static_assert(WISP_HELLO_MAX_SIZE <= WISP_PALETTE_MAX_SIZE,
+              "the relay slot sizes to PALETTE");
 static_assert(WISP_STATE_MAX_SIZE + 1 <= WISP_STATE_BODY_MAX,
               "a full STATE must fit its TLV count byte and command-key tag");
 
@@ -207,7 +212,7 @@ constexpr size_t wispStateDriftFadeFit(size_t room, bool partial) {
 
 // How many of `fading` records a STATE frame of `count` entries carries: all
 // of them when they fit one frame, else as many as fit beside the PARTIAL
-// mark, with `partial` set. Where not even the mark fits (102+ entries), none,
+// mark, with `partial` set. Where not even the mark fits (103 entries), none,
 // unmarked: the count byte alone, which reads as no fade.
 constexpr size_t wispStateDriftFadeRecordsToSend(size_t count, size_t fading,
                                                  bool& partial) {
@@ -506,7 +511,7 @@ inline bool parseWispState(const uint8_t* data, size_t len, ParsedWispState& out
 
 // Append the TLV trailer to a STATE frame of `frameLen` bytes that ends in its
 // W plane: `recordCount` packed drift fade records, and the PARTIAL mark when
-// `partial`. With nothing to add, or when the records and mark would not fit
+// `partial`. Null `records` adds none. With nothing to add, or when the records and mark would not fit
 // `bufLen` or WISP_STATE_BODY_MAX, it writes the count byte alone (0), which
 // reads as no fade, as a frame without a trailer does. The count byte keeps a
 // command-key tag after it from reading as a TLV to a parser that walks the
@@ -516,7 +521,7 @@ inline size_t appendWispStateDriftFade(uint8_t* buf, size_t bufLen,
                                        size_t frameLen, const uint8_t* records,
                                        size_t recordCount, bool partial) {
   if (!buf || frameLen < WISP_STATE_FIXED_PREFIX) return frameLen;
-  if (recordCount > 0 && !records) return frameLen;
+  if (!records) recordCount = 0;
   const uint8_t count = buf[18];
   if (count == 0 || frameLen != wispStateFrameSize(count)) return frameLen;
   const size_t cap = bufLen < WISP_STATE_BODY_MAX ? bufLen : WISP_STATE_BODY_MAX;

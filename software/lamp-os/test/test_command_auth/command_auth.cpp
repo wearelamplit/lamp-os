@@ -248,6 +248,27 @@ void test_init_from_build_without_key_is_keyless() {
   TEST_ASSERT_FALSE(ca::enabled());
 }
 
+// The frames sendCommand and sendEvent send: tagged when the HMAC runs, and
+// no frame at all when it fails.
+void test_tagged_command_and_event_drop_on_hmac_failure() {
+  static uint8_t buf[lp::COMMAND_FIXED_SIZE + lp::COMMAND_MAX_PAYLOAD +
+                     lp::COMMAND_TAG_SIZE];
+  const uint8_t pay[] = {'{', '}'};
+  ca::loadKeyForTest(kKey);
+  const size_t cmd = lp::buildTaggedCommand(buf, sizeof(buf), 3, kSrc, kTarget,
+                                            pay, sizeof(pay));
+  TEST_ASSERT_EQUAL_UINT32(lp::COMMAND_FIXED_SIZE + sizeof(pay) + ca::TAG_SIZE, cmd);
+  TEST_ASSERT_TRUE(ca::verify(buf, cmd - ca::TAG_SIZE, buf + cmd - ca::TAG_SIZE));
+  const size_t evt = lp::buildTaggedEvent(buf, sizeof(buf), 4, kSrc, pay, sizeof(pay));
+  TEST_ASSERT_EQUAL_UINT32(lp::EVENT_FIXED_SIZE + sizeof(pay) + ca::TAG_SIZE, evt);
+  TEST_ASSERT_TRUE(ca::verify(buf, evt - ca::TAG_SIZE, buf + evt - ca::TAG_SIZE));
+  mbedtls_sha256_stub_detail::failStarts = true;
+  TEST_ASSERT_EQUAL_UINT32(0, lp::buildTaggedCommand(buf, sizeof(buf), 3, kSrc,
+                                                     kTarget, pay, sizeof(pay)));
+  TEST_ASSERT_EQUAL_UINT32(0, lp::buildTaggedEvent(buf, sizeof(buf), 4, kSrc, pay,
+                                                   sizeof(pay)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_event_roundtrip_tag_stripped);
@@ -265,5 +286,6 @@ int main() {
   RUN_TEST(test_load_key_hex_yields_rfc4231_case1_tag);
   RUN_TEST(test_load_key_hex_rejects_malformed);
   RUN_TEST(test_init_from_build_without_key_is_keyless);
+  RUN_TEST(test_tagged_command_and_event_drop_on_hmac_failure);
   return UNITY_END();
 }

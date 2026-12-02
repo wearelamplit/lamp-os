@@ -65,6 +65,17 @@ inline size_t buildCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
   return total;
 }
 
+// buildCommand, then the command-key tag. 0 when either fails: the caller
+// drops the frame, so a keyed lamp never sends a zero or missing tag.
+inline size_t buildTaggedCommand(uint8_t* buf, size_t bufLen, uint16_t seq,
+                                 const uint8_t sourceMac[6],
+                                 const uint8_t targetMac[6],
+                                 const uint8_t* payload, size_t payloadLen) {
+  return command_auth::appendTag(
+      buf, buildCommand(buf, bufLen, seq, sourceMac, targetMac, payload, payloadLen),
+      bufLen);
+}
+
 // Parse a MSG_COMMAND frame. `out.payload` / `out.tag` point into `data`; valid
 // only while `data` is live. The 8-byte auth tag is stripped from the payload.
 inline bool parseCommand(const uint8_t* data, size_t len, ParsedCommand& out) {

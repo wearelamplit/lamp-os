@@ -525,6 +525,15 @@ void test_state_trailer_count_byte_alone() {
   lp::ParsedWispState ws{};
   TEST_ASSERT_TRUE(lp::parseWispState(buf, withW + 1, ws));
   TEST_ASSERT_EQUAL_UINT32(1, ws.trailerLen);
+  // Records asked for without a buffer to read them from count as none.
+  buf[withW] = 0xA5;
+  TEST_ASSERT_EQUAL_UINT32(withW + 1, lp::appendWispStateDriftFade(
+                                          buf, sizeof(buf), withW, nullptr, 2, false));
+  TEST_ASSERT_EQUAL_UINT8(0, buf[withW]);
+  TEST_ASSERT_EQUAL_UINT32(
+      withW + lp::wispStateDriftFadeTrailerSize(0, true),
+      lp::appendWispStateDriftFade(buf, sizeof(buf), withW, nullptr, 2, true));
+  TEST_ASSERT_EQUAL_UINT8(1, buf[withW]);
 
   const size_t noW = lp::buildWispState(buf, sizeof(buf), 1, kSrc, 64, 8000, 0,
                                         entries, nullptr, 3);

@@ -140,6 +140,8 @@ void test_send_buffers_hold_the_largest_tagged_frame() {
     TEST_ASSERT_TRUE(build(k, buf, capOf(k)) > 0);
   }
   TEST_ASSERT_TRUE(wisp::kTaggedPaletteMax <= 250);
+  // A relaying lamp's slot holds the largest frame the wisp sends it.
+  TEST_ASSERT_EQUAL_UINT(lp::WISP_RELAY_FRAME_MAX, wisp::kTaggedPaletteMax);
   TEST_ASSERT_EQUAL_UINT(wisp::kTaggedPaletteMax,
                          bodyOf(Kind::Palette) + lp::AUTH_TAG_SIZE);
   TEST_ASSERT_EQUAL_UINT(wisp::kTaggedClaimMax,

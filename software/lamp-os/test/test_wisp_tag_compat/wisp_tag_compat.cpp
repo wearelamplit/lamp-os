@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 #include <lampos/protocol/control_op.hpp>
 #include <lampos/protocol/override.hpp>
@@ -33,6 +34,9 @@ const uint8_t kSrc[6] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5};
 const uint8_t kDst[6] = {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5};
 const uint8_t kCraftedTag[lp::AUTH_TAG_SIZE] = {0x01, 0x11, 0x00, 0x10,
                                                 0x0B, 0x00, 0x7F, 0xFF};
+// Read as a HELLO TLV trailer, a count of 255 that runs off the frame.
+const uint8_t kOverrunTag[lp::AUTH_TAG_SIZE] = {0xFF, 0x01, 0x05, 0x00,
+                                                0x00, 0x00, 0x00, 0x00};
 
 struct Pair {
   uint8_t plain[lp::ESPNOW_V2_FRAME_MAX];
@@ -42,11 +46,11 @@ struct Pair {
 };
 
 // `plain` holds a built frame of plainLen bytes: copy it and add the tag.
-void tag(Pair& p) {
+void tag(Pair& p, const uint8_t* t = kCraftedTag) {
   TEST_ASSERT_TRUE(p.plainLen > 0);
   TEST_ASSERT_TRUE(p.plainLen + lp::AUTH_TAG_SIZE <= sizeof(p.tagged));
   std::memcpy(p.tagged, p.plain, p.plainLen);
-  std::memcpy(p.tagged + p.plainLen, kCraftedTag, lp::AUTH_TAG_SIZE);
+  std::memcpy(p.tagged + p.plainLen, t, lp::AUTH_TAG_SIZE);
   p.taggedLen = p.plainLen + lp::AUTH_TAG_SIZE;
 }
 
@@ -145,17 +149,20 @@ void assertStateCompat(uint8_t count, size_t records, bool partial) {
 
 }  // namespace
 
+// The overrun tag fails the parse of a HELLO that lost its tlv_count.
 void test_hello_tagged_parses_same() {
-  Pair p;
-  p.plainLen = lp::buildWispHello(p.plain, sizeof(p.plain), 0x0102, kSrc,
-                                  0x00010302u, 0x07, "pal-1234", 8, "wisp-beta",
-                                  9, 0x00010400u);
-  tag(p);
-  lp::ParsedWispHello a{};
-  lp::ParsedWispHello b{};
-  TEST_ASSERT_TRUE(lp::parseWispHello(p.plain, p.plainLen, a));
-  TEST_ASSERT_TRUE(lp::parseWispHello(p.tagged, p.taggedLen, b));
-  TEST_ASSERT_EQUAL_MEMORY(&a, &b, sizeof(a));
+  for (const uint8_t* t : {kCraftedTag, kOverrunTag}) {
+    Pair p;
+    p.plainLen = lp::buildWispHello(p.plain, sizeof(p.plain), 0x0102, kSrc,
+                                    0x00010302u, 0x07, "pal-1234", 8, "wisp-beta",
+                                    9, 0x00010400u);
+    tag(p, t);
+    lp::ParsedWispHello a{};
+    lp::ParsedWispHello b{};
+    TEST_ASSERT_TRUE(lp::parseWispHello(p.plain, p.plainLen, a));
+    TEST_ASSERT_TRUE(lp::parseWispHello(p.tagged, p.taggedLen, b));
+    TEST_ASSERT_EQUAL_MEMORY(&a, &b, sizeof(a));
+  }
 }
 
 void test_claim_tagged_parses_same() {
@@ -191,6 +198,15 @@ void test_palette_tagged_parses_same() {
     TEST_ASSERT_TRUE(lp::parseWispPalette(p.plain, p.plainLen, a));
     TEST_ASSERT_TRUE(lp::parseWispPalette(p.tagged, p.taggedLen, b));
     TEST_ASSERT_EQUAL_UINT8(count, b.count);
+    if (count == 8) {
+      // The largest relayed wisp frame is a full tagged PALETTE.
+      static Pair full;
+      full.plainLen = lp::buildWispPalette(full.plain, sizeof(full.plain), 1, kSrc,
+                                           p.plain, p.plain,
+                                           lp::kMaxWispPaletteColors);
+      tag(full);
+      TEST_ASSERT_EQUAL_UINT32(lp::WISP_RELAY_FRAME_MAX, full.taggedLen);
+    }
     TEST_ASSERT_EQUAL(a.w == nullptr, b.w == nullptr);
     if (count) {
       TEST_ASSERT_EQUAL_MEMORY(a.rgb, b.rgb, count * 3u);

@@ -13,8 +13,8 @@
 // join the mesh but cannot forge a tag.
 //
 // It is not real secrecy: secure boot is off and the signed binary is public,
-// so the key is extractable by a determined reverser. It stops from-source
-// firmware, not a binary-reverser. See docs/dev/networking.md.
+// so a determined reverser can extract the key. It stops firmware built from
+// source without the key. See docs/dev/networking.md.
 
 namespace lamp_protocol { namespace command_auth {
 
