@@ -48,6 +48,10 @@ jobs:
         with:
           name: wisp-firmware
           path: signed/wisp
+      - uses: actions/download-artifact@v4
+        with:
+          name: wisp-firmware-s3eth
+          path: signed/wisp-s3eth
       - name: Rename artifacts for unique release-asset names
         run: |
           mkdir -p release
@@ -56,6 +60,7 @@ jobs:
           mv signed/standard/firmware-signed.bin       release/lamp-firmware-standard-signed.bin
           mv signed/snafu/firmware-signed.bin          release/lamp-firmware-snafu-signed.bin
           mv signed/wisp/firmware-signed.bin           release/wisp-firmware-signed.bin
+          mv signed/wisp-s3eth/firmware-signed.bin     release/wisp-firmware-s3eth-signed.bin
           mv updates/standard/firmware.bin             release/firmware-standard.bin
           mv updates/snafu/firmware.bin                release/firmware-snafu.bin
           mv updates/standard/bootloader.bin           release/bootloader.bin
@@ -86,3 +91,4 @@ jobs:
             release/lamp-firmware-standard-signed.bin
             release/lamp-firmware-snafu-signed.bin
             release/wisp-firmware-signed.bin
+            release/wisp-firmware-s3eth-signed.bin

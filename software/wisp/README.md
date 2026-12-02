@@ -1,6 +1,6 @@
 # Wisp
 
-A small magical light that signals to others. Wisp is dedicated infrastructure (Seeed Xiao ESP32-C6 with a remote antenna) — the rebuilt identity of the old `software/artnet-repeater/` board. It is not a lamp; it is a non-participating helper that sits at the edge of the mesh.
+A small magical light that signals to others. Wisp is dedicated infrastructure (Seeed Xiao ESP32-C6 with a remote antenna, or a Waveshare ESP32-S3-ETH with Ethernet on the board, see below) — the rebuilt identity of the old `software/artnet-repeater/` board. It is not a lamp; it is a non-participating helper that sits at the edge of the mesh.
 
 ## Two jobs
 
@@ -27,7 +27,7 @@ Lamp overrides are transient (RAM-only on the lamp side). When wisp drops or pai
 
 ## Wired Ethernet
 
-A WIZnet W5500 SPI module gives the wisp a cable to the venue network, so the OSC feed arrives without the radio: the one radio stays on channel 6 doing ESP-NOW and the softAP for pre-mesh lamps, and the STA never joins. The module is optional and every wisp runs the same firmware; there is no setting.
+A WIZnet W5500 SPI module gives the XIAO wisp a cable to the venue network, so the OSC feed arrives without the radio: the one radio stays on channel 6 doing ESP-NOW and the softAP for pre-mesh lamps, and the STA never joins. On the XIAO the module is optional and every XIAO wisp runs the same firmware; there is no setting. The S3-ETH has the W5500 on the board and its own build (below).
 
 | W5500 | XIAO pin | GPIO |
 |---|---|---|
@@ -51,11 +51,35 @@ A module-less boot also prints the framework's own error lines just before `[eth
 
 With a module fitted, Ethernet counts as up when it has a link and a DHCP lease. While it is up the STA join is not wanted even in Osc, and an association already held drops; when the cable or lease goes, a wisp in Osc with stored credentials starts the channel-6 join again at once. The OSC socket listens on every interface, so Straylight (or anything else sending OSC) points at the Ethernet address on UDP 9000. The address shows in the app's WiFi row (`ethIp` in `wispStatus`), in the wisp's settings as the OSC send-to address (`ip` in `wispConfig`) and on the console with `eth:show`. The DHCP hostname is the softAP SSID made hostname-safe (`wisp-<name>`, lowercase, invalid characters as hyphens), set at boot, so a rename shows in the router's lease table after the next reboot.
 
-IPv4 multicast is blocked at the chip, so multicast sACN on a lighting LAN costs the wisp nothing. Broadcast is not filtered: every broadcast frame (ARP, Art-Net broadcast and ArtPoll, DHCP, discovery chatter) costs an SPI read and a heap buffer of a full frame in the W5500 receive task, which runs above the wisp's loop on the C6's one core. Put the wisp on a segment that does not carry broadcast Art-Net.
+IPv4 multicast is blocked at the chip, so multicast sACN on a lighting LAN costs the wisp nothing. Broadcast is not filtered: every broadcast frame (ARP, Art-Net broadcast and ArtPoll, DHCP, discovery chatter) costs an SPI read and a heap buffer of a full frame in the W5500 receive task, which on the C6 runs above the wisp's loop on its one core. Put the wisp on a segment that does not carry broadcast Art-Net.
 
 The softAP for pre-mesh lamps is 192.168.4.0/24 (the core's default). A venue LAN on that same subnet collides with it. Art-Net to softAP lamps is pinned to the softAP netif, so painting pre-mesh lamps is unaffected; the risk is IP traffic toward the venue side, such as replies to the OSC sender, which the wisp may route out the softAP instead of the cable. Give the venue network any other range.
 
 IP forwarding is on in the prebuilt framework (`CONFIG_LWIP_IP_FORWARD=y`), so the wisp plainly routes between the softAP and Ethernet, with no NAT. A softAP lamp's packet addressed off its subnet goes out the cable, and replies cannot find their way back unless the venue router has a route to 192.168.4.0/24. This is the same exposure the STA join already had. Turning it off takes a `custom_sdkconfig` entry, at the cost of a full IDF rebuild; the wisp does not do that.
+
+## Waveshare ESP32-S3-ETH
+
+The same firmware also builds for the Waveshare ESP32-S3-ETH, a board with an ESP32-S3R8 (dual core, 8 MB octal PSRAM), 16 MB of flash and a W5500 on the board, so Ethernet needs no wiring. Build and flash it with `npm run wisp:build:s3eth` and `PORT=/dev/cu.usbmodem… npm run wisp:flash:s3eth` (env `waveshare_esp32_s3_eth` in `platformio.ini`); without `PORT`, PlatformIO picks the port. Both are dev builds. Its console is the S3's own USB port (USB-Serial/JTAG, a `usbmodem` device), the same Serial the C6 uses, so the console commands and OSC over serial work unchanged.
+
+| W5500 | GPIO |
+|---|---|
+| SCLK | 13 |
+| MISO | 12 |
+| MOSI | 11 |
+| CS | 14 |
+| INT | 10 |
+| RST | 9, pulsed by the driver at start |
+
+The pins are Waveshare's "Network port control pin description" table on the [ESP32-S3-ETH wiki](https://www.waveshare.com/wiki/ESP32-S3-ETH). The LED ring's data line goes on GPIO 1, the same GPIO as the C6 wisp's D1. On this board GPIO 1 is otherwise only the camera connector's VSYNC, so fit no camera module; it is no strapping pin (those are GPIO 0, 3, 45 and 46), nor USB (19, 20), flash or PSRAM (26 to 37, with 33 to 37 the octal PSRAM), nor a W5500 pin. The board's own WS2812 on GPIO 21 is not driven and stays dark; the ring is the status light.
+
+Pins against the C6 wisp: the LED ring is the same (GPIO 1). Every W5500 pin differs, since the S3's W5500 is wired on the board (SCLK 13, MISO 12, MOSI 11, CS 14, INT 10 here, against 19, 20, 18, 21 and 2 on the XIAO), and the S3 drives the W5500's RST on GPIO 9 where the XIAO leaves it unwired.
+
+What differs from the C6 wisp:
+
+- No external antenna. The XIAO's RF switch and antenna select (GPIO 3 and 14) are the XIAO's alone: the antenna select runs only under the XIAO board macro, and GPIO 14 is the W5500's CS here.
+- Two cores. The Arduino loop runs on core 1 and the WiFi task, where the ESP-NOW receive callback runs, on core 0, so they run at once. Everything the receive callback, the FreeRTOS timer callbacks and the WiFi event callback share with the loop sits behind a FreeRTOS mutex, a `portMUX` spinlock or a `std::atomic`, each of which holds across cores.
+- PSRAM is on (the N16R8 board definition), so the heap is larger than the C6's.
+- Its own signed release image. Each release publishes `wisp-firmware-s3eth-signed.bin` beside the C6's `wisp-firmware-signed.bin`, signed the same way. `BOARD=s3eth PORT=/dev/cu.usbmodem… npm run wisp:flash:release` flashes it (`BOARD` defaults to `c6`). The script refuses an image whose header names another chip than `BOARD`'s, and it passes esptool `--chip` for `BOARD`, so esptool refuses a connected board of the other chip. The second-stage bootloader checks the chip id in an app image too, so a C6 image never runs on an S3 or the reverse. No path delivers firmware to a wisp over the air; lamps take only images whose LSIG channel carries their own `{type}-` prefix, and a wisp image's channel has none.
 
 ## How the user talks to it
 
@@ -63,4 +87,4 @@ Wisp takes no BLE connections: its only BLE is the non-connectable stage beacon 
 
 ## Wire format
 
-The messages the wisp sends (`MSG_WISP_HELLO`, `MSG_WISP_CLAIM`, `MSG_WISP_STATE`, `MSG_WISP_PALETTE`, `MSG_OVERRIDE_BRIGHTNESS`, `MSG_CONTROL_OP` wisp envelopes) are documented in [`docs/dev/networking.md`](../../docs/dev/networking.md). The wisp takes no part in the lamps' firmware OTA; it is flashed over USB only. LSIG signed-firmware footer format lives alongside the build scripts at [`scripts/README.md`](../../scripts/README.md).
+The messages the wisp sends (`MSG_WISP_HELLO`, `MSG_WISP_CLAIM`, `MSG_WISP_STATE`, `MSG_WISP_PALETTE`, `MSG_OVERRIDE_BRIGHTNESS`, `MSG_CONTROL_OP` wisp envelopes) are documented in [`docs/dev/networking.md`](../../docs/dev/networking.md). The wisp takes no part in the lamps' firmware OTA; it is flashed over USB only, and has no firmware intake of its own. LSIG signed-firmware footer format lives alongside the build scripts at [`scripts/README.md`](../../scripts/README.md).

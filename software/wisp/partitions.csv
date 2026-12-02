@@ -1,4 +1,5 @@
-# Wisp partition layout for ESP32-C6 4 MB flash.
+# Wisp partition layout for 4 MB of flash (the XIAO ESP32-C6). The S3-ETH
+# uses it too; its 16 MB flash keeps the rest unused.
 #
 # Standard OTA-capable layout: two ~1.9 MB app slots (app0/app1) + small
 # SPIFFS + coredump. The wisp does not gossip-OTA today (lamps do), but

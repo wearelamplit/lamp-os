@@ -176,7 +176,7 @@ class PresenceBeacon {
   // STATE edge-burst: emit a few extra copies over kStateBurstMs, spaced
   // kStateBurstIntervalMs apart. Too short/sparse and a take/release edge lost
   // to coex waits the full 2s re-cover; too long/dense wastes air against the
-  // tick fat frames on the single core.
+  // tick fat frames the one loop task sends.
   static constexpr uint32_t kStateBurstMs         = 2000;
   static constexpr uint32_t kStateBurstIntervalMs = 700;
   // Follows the root VERSION file (injected as LAMP_FW_* by inject_version.py).

@@ -7,9 +7,11 @@ ESP32-based smart-lamp fleet. Three components:
   are per-variant: `upesy_wroom_standard` (default) and `upesy_wroom_snafu`.
   Each signed binary is type-gated via the `{type}-{channel}` slot in the
   LSIG footer, so a cross-variant OTA is silently dropped.
-- **`software/wisp/`**, wisp infrastructure node (Seeed Xiao ESP32-C6,
-  external antenna). OSC palette receiver (Straylight) + mesh paint
-  distributor + status beacon. Build env `seeed_xiao_esp32_c6`.
+- **`software/wisp/`**, wisp infrastructure node, on two boards: Seeed Xiao
+  ESP32-C6 with an external antenna (build env `seeed_xiao_esp32_c6`) or
+  Waveshare ESP32-S3-ETH with Ethernet on the board (build env
+  `waveshare_esp32_s3_eth`). OSC palette receiver (Straylight) + mesh paint
+  distributor + status beacon.
 - **`software/lamp-app-flutter/`**, iOS/Android control app (Flutter).
   Talks BLE GATT to lamps; no direct mesh participation.
   Form spacing + grouping convention: [`software/lamp-app-flutter/docs/FORM_STYLING.md`](software/lamp-app-flutter/docs/FORM_STYLING.md).
@@ -130,10 +132,11 @@ contract CI and bench-verify run against; bypassing them silently desyncs
 npm run lamp:test          # native unit tests (runs in CI)
 npm run lamp:build         # lamp firmware, unsigned (no key needed)
 VARIANT=snafu npm run lamp:build   # any other variant, still unsigned
-npm run wisp:build         # wisp firmware
+npm run wisp:build         # wisp firmware (XIAO ESP32-C6)
+npm run wisp:build:s3eth   # wisp firmware (Waveshare ESP32-S3-ETH)
 ```
 
-Firmware builds (`lamp:build`, `lamp:flash`, `lamp:buildfs`, `lamp:flashfs`, `wisp:build`, `wisp:flash`) take a
+Firmware builds (`lamp:build`, `lamp:flash`, `lamp:buildfs`, `lamp:flashfs`, `wisp:build`, `wisp:flash`, `wisp:build:s3eth`, `wisp:flash:s3eth`) take a
 machine-wide lock (`scripts/with_pio_lock.sh`, `~/.platformio/lamp-build.lock`): the lamp build rewrites the
 shared PlatformIO framework libs and a wisp build reinstalls them, so a second concurrent build waits and
 prints that it is waiting. Run raw `pio run` through the same script.

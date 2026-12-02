@@ -20,7 +20,7 @@ updated.
                                               ▼
             ┌──────────────────────────────────────────────────────┐
             │                       wisp                           │
-            │              Seeed Xiao ESP32-C6, external antenna   │
+            │   Seeed Xiao ESP32-C6, or Waveshare ESP32-S3-ETH     │
             │                                                      │
             │   OscListener    ──►  CurrentPalette                 │
             │                       TupleSampler                   │
@@ -161,7 +161,7 @@ header(6) + sourceMac(6) + count(1) + entries[count*7]
   entry: lampMac(6) + int8 rssi(1)
 = 13..713 bytes  (count ≤ kMaxWispClaimEntries = 100)
 ```
-- **Sender**: wisp(s) only, keyed to the 2 s presence tick. `CLAIM` goes out with the HELLO on odd ticks (every ~4 s). `MSG_WISP_STATE` goes out every tick (~2 s) at a random 200 to 800 ms offset after the HELLO, in a loop pass of its own, so two fat frames never go out in one pass on the single core (see `MSG_WISP_STATE` cadence). A paint-mode edge also emits `MSG_WISP_STATE` out of cadence for a prompt on/off. No gossip relay (direct radio range only).
+- **Sender**: wisp(s) only, keyed to the 2 s presence tick. `CLAIM` goes out with the HELLO on odd ticks (every ~4 s). `MSG_WISP_STATE` goes out every tick (~2 s) at a random 200 to 800 ms offset after the HELLO, in a loop pass of its own, so two fat frames never go out in one pass of the loop task (see `MSG_WISP_STATE` cadence). A paint-mode edge also emits `MSG_WISP_STATE` out of cadence for a prompt on/off. No gossip relay (direct radio range only).
 - **Full-set frame**: one v2 frame carries the whole claim set (up to `LampInventory::MAX_LAMPS` = 100 = the receiver's `WispFleetCache` capacity), so every claimed lamp refreshes each tick — no windowing, no rotation cursor. Past 100 claimed the extras are truncated cleanly (unreachable on one wisp).
 - **Admission**: a wisp claims every lamp it directly hears (a real RSSI measurement). Lamps it never hears itself are never claimed. A relayed HELLO keeps a lamp in the inventory but never refreshes its RSSI, and the inventory forgets a direct RSSI older than `kDirectRssiMaxAgeMs` (three lamp HELLO intervals, 90 s; `fleet/lamp_inventory.hpp`) at its next 30 s prune, so it lapses 90 to 120 s after the last direct HELLO. A claimed lamp with no current direct RSSI stays claimed only while no peer wisp claims it with a real RSSI, and is advertised with RSSI `INT8_MIN`, which peers ignore. A lamp that moves out of one wisp's radio range is handed to a wisp that still hears it; a lone wisp keeps a lamp that goes HELLO-silent (an OTA receiver) until the 240 s prune.
 - **Arbitration**: peer entries age out after 20 s of silence (`WISP_ROSTER_PEER_AGE_MS`); ±5 dB RSSI hysteresis with last-owner stickiness; lower MAC wins a simultaneous-claim tiebreak.

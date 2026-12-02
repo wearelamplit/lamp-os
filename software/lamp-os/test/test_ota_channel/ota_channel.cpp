@@ -104,6 +104,16 @@ void test_empty_our_channel_rejected(void) {
   TEST_ASSERT_FALSE(otaAcceptable("", 100, "standard-stable", 100));
 }
 
+// A wisp image (XIAO C6 or S3-ETH) carries a bare channel with no {type}-
+// prefix; no lamp takes one, on any of these channel pairings.
+void test_wisp_image_bare_channel_rejected(void) {
+  TEST_ASSERT_FALSE(otaAcceptable("standard-beta", 100, "beta", 101));
+  TEST_ASSERT_FALSE(otaAcceptable("standard-beta", 100, "stable", 101));
+  TEST_ASSERT_FALSE(otaAcceptable("standard-stable", 100, "stable", 101));
+  TEST_ASSERT_FALSE(otaAcceptable("snafu-beta", 100, "beta", 101));
+  TEST_ASSERT_FALSE(otaAcceptable("standard-dev", 100, "dev", 101));
+}
+
 // ---------------------------------------------------------------------------
 
 int main(int argc, char** argv) {
@@ -128,6 +138,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_stable_rejects_dev_offer);
   RUN_TEST(test_empty_offer_channel_rejected);
   RUN_TEST(test_empty_our_channel_rejected);
+  RUN_TEST(test_wisp_image_bare_channel_rejected);
 
   return UNITY_END();
 }

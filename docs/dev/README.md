@@ -8,7 +8,7 @@ lamp. (For the project pitch, hardware build, and contribution flow, see the
 ## The big picture
 
 Three components under [`software/`](../../software/) — the lamp firmware
-(ESP32-WROOM), the wisp infrastructure node (Seeed XIAO ESP32-C6), and the
+(ESP32-WROOM), the wisp infrastructure node (Seeed XIAO ESP32-C6, or a Waveshare ESP32-S3-ETH), and the
 Flutter control app — linked by BLE GATT, an ESP-NOW mesh, and the wisp's
 OSC feed (Straylight, a Maestro, or any sender on a typed address). The one-screen map of components, links, data flows, and where each
 subsystem lives is [`architecture.md`](architecture.md). **Start there** for
