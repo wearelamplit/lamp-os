@@ -8,25 +8,28 @@ namespace {
 constexpr const char* kNamespace = "fs_ota";
 constexpr const char* kKey = "unverified";
 
-bool readStored() {
+using State = FsUnverifiedFlag::State;
+
+State readStored() {
   nvs_handle_t h;
   esp_err_t err = nvs_open(kNamespace, NVS_READONLY, &h);
-  if (err == ESP_ERR_NVS_NOT_FOUND) return false;
-  if (err != ESP_OK) return true;
+  if (err == ESP_ERR_NVS_NOT_FOUND) return State::Clear;
+  if (err != ESP_OK) return State::Unreadable;
   uint8_t v = 0;
   err = nvs_get_u8(h, kKey, &v);
   nvs_close(h);
-  if (err == ESP_ERR_NVS_NOT_FOUND) return false;
-  return err != ESP_OK || v != 0;
+  if (err == ESP_ERR_NVS_NOT_FOUND) return State::Clear;
+  if (err != ESP_OK) return State::Unreadable;
+  return v != 0 ? State::Set : State::Clear;
 }
 }  // namespace
 
-bool NvsFsUnverifiedFlag::isSet() {
+State NvsFsUnverifiedFlag::state() {
   if (!loaded_) {
-    value_ = readStored();
+    state_ = readStored();
     loaded_ = true;
   }
-  return value_;
+  return state_;
 }
 
 bool NvsFsUnverifiedFlag::store(uint8_t v) {
@@ -35,7 +38,7 @@ bool NvsFsUnverifiedFlag::store(uint8_t v) {
   const bool ok = nvs_set_u8(h, kKey, v) == ESP_OK && nvs_commit(h) == ESP_OK;
   nvs_close(h);
   if (ok) {
-    value_ = v != 0;
+    state_ = v != 0 ? State::Set : State::Clear;
     loaded_ = true;
   }
   return ok;

@@ -48,8 +48,9 @@ bool LocalFsImage::offerable(uint32_t runningVersion) const {
          snapshotReady_ && std::memcmp(snapshot_, digest_, sizeof(digest_)) == 0;
 }
 
-bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local,
+bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, bool serving,
                   bool (*unmount)(), const std::function<bool()>& erase) {
+  if (serving) return false;
   if (!flag.set()) return false;
   local.invalidate();
   return unmount() && erase();
@@ -74,8 +75,13 @@ void refreshLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
 void bootLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
                     const std::function<bool()>& wipe,
                     const std::function<void()>& load) {
-  if (flag.isSet()) wipeUnverified(flag, wipe);
+  if (flag.state() == FsUnverifiedFlag::State::Set) wipeUnverified(flag, wipe);
   refreshLocalImage(flag, local, load);
+}
+
+bool needsFsImage(FsUnverifiedFlag& flag, const LocalFsImage& local) {
+  return !local.hasDigest() &&
+         flag.state() != FsUnverifiedFlag::State::Unreadable;
 }
 
 bool fsOfferWanted(const LocalFsImage& local, uint32_t runningVersion,

@@ -102,21 +102,27 @@ constexpr uint32_t kPartSize = 0x30000;
 class FakeFlag : public FsUnverifiedFlag {
  public:
   bool value = false;
+  bool unreadable = false;
   bool setWorks = true;
   bool clearWorks = true;
   int sets = 0;
   int clears = 0;
-  bool isSet() override { return value; }
+  State state() override {
+    if (unreadable) return State::Unreadable;
+    return value ? State::Set : State::Clear;
+  }
   bool set() override {
     ++sets;
     if (!setWorks) return false;
     value = true;
+    unreadable = false;
     return true;
   }
   bool clear() override {
     ++clears;
     if (!clearWorks) return false;
     value = false;
+    unreadable = false;
     return true;
   }
 };
@@ -406,7 +412,8 @@ void test_begin_write_sets_flag_invalidates_unmounts_then_erases() {
   const auto erase = countErase(local);
 
   TEST_ASSERT_TRUE(
-      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+      lamp::firmware::beginFsWrite(g_flag, local, /*serving=*/false,
+                                   &countUnmount, erase));
   TEST_ASSERT_EQUAL_INT(1, g_erase.erases);
   TEST_ASSERT_TRUE(g_erase.flagSet);
   TEST_ASSERT_EQUAL_INT(1, g_erase.unmounts);
@@ -423,7 +430,8 @@ void test_begin_write_refuses_when_flag_cannot_be_set() {
   const auto erase = countErase(local);
 
   TEST_ASSERT_FALSE(
-      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+      lamp::firmware::beginFsWrite(g_flag, local, /*serving=*/false,
+                                   &countUnmount, erase));
   TEST_ASSERT_EQUAL_INT(0, g_unmounts);
   TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
   TEST_ASSERT_TRUE(local.offerable(kVersion));
@@ -439,7 +447,8 @@ void test_begin_write_refuses_when_unmount_fails() {
   g_unmountWorks = false;
 
   TEST_ASSERT_FALSE(
-      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+      lamp::firmware::beginFsWrite(g_flag, local, /*serving=*/false,
+                                   &countUnmount, erase));
   TEST_ASSERT_EQUAL_INT(1, g_unmounts);
   TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
   TEST_ASSERT_TRUE(g_flag.value);
@@ -453,7 +462,8 @@ void test_begin_write_reports_failed_erase_with_flag_set() {
   g_erase.works = false;
 
   TEST_ASSERT_FALSE(
-      lamp::firmware::beginFsWrite(g_flag, local, &countUnmount, erase));
+      lamp::firmware::beginFsWrite(g_flag, local, /*serving=*/false,
+                                   &countUnmount, erase));
   TEST_ASSERT_EQUAL_INT(1, g_erase.erases);
   TEST_ASSERT_TRUE(g_flag.value);
 }
@@ -478,8 +488,8 @@ void test_offer_nothing_from_first_erase_through_wipe() {
   LocalFsImage local = loadedImage(0x10);
   TEST_ASSERT_TRUE(offerTo(local, needsFsPeer()));
 
-  TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(g_flag, local, &countUnmount,
-                                                countErase(local)));
+  TEST_ASSERT_TRUE(lamp::firmware::beginFsWrite(
+      g_flag, local, /*serving=*/false, &countUnmount, countErase(local)));
   TEST_ASSERT_FALSE(offerTo(local, needsFsPeer()));
 
   FsWrittenImage img = genuineImage();
@@ -601,7 +611,49 @@ void test_classify_accepts_only_hashed_assets_and_signature() {
   TEST_ASSERT_EQUAL(FsEntryKind::Reject, classifyFsEntry("", true, true, 10));
 }
 
-// S0-4: the stored flag reads set whenever it cannot be read cleanly.
+// Q7: while this lamp's FS distributor streams from the partition, a
+// replayed offer must not erase it out from under that stream.
+void test_begin_write_refuses_while_distributor_serving() {
+  g_flag.value = false;
+  LocalFsImage local = loadedImage(0x10);
+  const auto erase = countErase(local);
+
+  TEST_ASSERT_FALSE(lamp::firmware::beginFsWrite(
+      g_flag, local, /*serving=*/true, &countUnmount, erase));
+  TEST_ASSERT_EQUAL_INT(0, g_erase.erases);
+  TEST_ASSERT_EQUAL_INT(0, g_unmounts);
+  TEST_ASSERT_EQUAL_INT(0, g_flag.sets);
+  TEST_ASSERT_FALSE(g_flag.value);
+  TEST_ASSERT_TRUE(local.offerable(kVersion));
+}
+
+// NVS that cannot be read at boot: the UI is neither erased nor mounted nor
+// advertised, and the lamp does not ask peers for an image.
+void test_boot_with_unreadable_flag_keeps_partition_unmounted_unerased() {
+  g_flag.value = false;
+  g_flag.unreadable = true;
+  LocalFsImage local;
+  lamp::firmware::bootLocalImage(g_flag, local, g_fx.wipe(), countLoad());
+  TEST_ASSERT_EQUAL_INT(0, g_fx.wipes);
+  TEST_ASSERT_EQUAL_INT(0, g_loads);
+  TEST_ASSERT_NULL(local.digestPrefix());
+  TEST_ASSERT_FALSE(lamp::firmware::mountIfVerified(g_flag, &countMount));
+  TEST_ASSERT_EQUAL_INT(0, g_mounts);
+  TEST_ASSERT_FALSE(lamp::firmware::needsFsImage(g_flag, local));
+}
+
+// A lamp with no image asks for one when its flag reads, set or clear.
+void test_needs_fs_image_only_without_an_image_and_with_a_readable_flag() {
+  LocalFsImage none;
+  TEST_ASSERT_TRUE(lamp::firmware::needsFsImage(g_flag, none));  // set
+  g_flag.value = false;
+  TEST_ASSERT_TRUE(lamp::firmware::needsFsImage(g_flag, none));
+  LocalFsImage have = loadedImage(0x10);
+  TEST_ASSERT_FALSE(lamp::firmware::needsFsImage(g_flag, have));
+}
+
+// S0-4: a stored value that cannot be read cleanly reads Unreadable, never
+// Clear.
 void test_nvs_flag_fails_closed_on_read_errors() {
   lamp::firmware::NvsFsUnverifiedFlag absent;
   TEST_ASSERT_FALSE(absent.isSet());  // fresh lamp: no namespace
@@ -614,6 +666,7 @@ void test_nvs_flag_fails_closed_on_read_errors() {
   g_nvs = FakeNvs{};
   g_nvs.openErr = ESP_ERR_NO_MEM;
   lamp::firmware::NvsFsUnverifiedFlag openFails;
+  TEST_ASSERT_TRUE(openFails.state() == FsUnverifiedFlag::State::Unreadable);
   TEST_ASSERT_TRUE(openFails.isSet());
 
   g_nvs = FakeNvs{};
@@ -621,6 +674,7 @@ void test_nvs_flag_fails_closed_on_read_errors() {
   g_nvs.hasKey = true;
   g_nvs.getErr = ESP_ERR_NO_MEM;
   lamp::firmware::NvsFsUnverifiedFlag readFails;
+  TEST_ASSERT_TRUE(readFails.state() == FsUnverifiedFlag::State::Unreadable);
   TEST_ASSERT_TRUE(readFails.isSet());
 
   g_nvs = FakeNvs{};
@@ -628,7 +682,7 @@ void test_nvs_flag_fails_closed_on_read_errors() {
   g_nvs.hasKey = true;
   g_nvs.stored = 1;
   lamp::firmware::NvsFsUnverifiedFlag stored;
-  TEST_ASSERT_TRUE(stored.isSet());
+  TEST_ASSERT_TRUE(stored.state() == FsUnverifiedFlag::State::Set);
 }
 
 // set() and clear() report success only once committed, and a failed write
@@ -723,6 +777,9 @@ int main(int, char**) {
   RUN_TEST(test_missing_offer_digest_is_wiped_not_published);
   RUN_TEST(test_file_readers_released_before_effects);
   RUN_TEST(test_classify_accepts_only_hashed_assets_and_signature);
+  RUN_TEST(test_begin_write_refuses_while_distributor_serving);
+  RUN_TEST(test_boot_with_unreadable_flag_keeps_partition_unmounted_unerased);
+  RUN_TEST(test_needs_fs_image_only_without_an_image_and_with_a_readable_flag);
   RUN_TEST(test_nvs_flag_fails_closed_on_read_errors);
   RUN_TEST(test_nvs_flag_write_is_durable_or_reports_failure);
   RUN_TEST(test_image_newer_than_cached_offer_is_not_offerable);

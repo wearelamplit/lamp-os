@@ -219,13 +219,16 @@ bool fsEraseForWrite(const void* partition, size_t len, size_t* failedOff) {
   // Captures one pointer, so std::function holds it without a heap block
   // while flag.set() may create the NVS namespace.
   const bool ok = lamp::firmware::beginFsWrite(
-      s_unverified, s_local, &unmountUiFiles, [&e] {
+      s_unverified, s_local, s_fsDistributor.isInProgress(), &unmountUiFiles,
+      [&e] {
         e.err = lamp::eraseOtaRegion(e.part, e.len, e.failedOff);
         return e.err == ESP_OK;
       });
 #ifdef LAMP_DEBUG
   if (!ok) {
-    Serial.printf("[fs_ota] erase for write FAILED: flag=%d err=0x%X\n",
+    Serial.printf("[fs_ota] erase for write FAILED: serving=%d flag=%d "
+                  "err=0x%X\n",
+                  (int)s_fsDistributor.isInProgress(),
                   (int)s_unverified.isSet(), (unsigned)e.err);
   }
 #endif
@@ -372,10 +375,11 @@ const uint8_t* localDigestPrefix() { return s_local.digestPrefix(); }
 
 bool needsFs() {
   // FS-capable (partition present) but no valid local digest → SPIFFS
-  // unmountable / empty. The offer a peer sends is version-coupled to its own
-  // running firmware, and this lamp runs that same version, so no extra gate is
-  // needed. A digest-having lamp advertises via FS_STATE instead.
-  return s_spiffsPart && !s_local.hasDigest();
+  // unmountable / empty / unverified. The offer a peer sends is version-coupled
+  // to its own running firmware, and this lamp runs that same version, so no
+  // extra gate is needed. A digest-having lamp advertises via FS_STATE instead.
+  return s_spiffsPart &&
+         lamp::firmware::needsFsImage(s_unverified, s_local);
 }
 
 void considerPeer(const uint8_t peerMac[6], uint32_t peerFwVersion,

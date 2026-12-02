@@ -20,14 +20,16 @@
 namespace lamp { namespace firmware {
 
 // The persisted "web UI partition is unverified" flag. set() and clear()
-// return true only once the new value is durable; isSet() reads true when the
-// stored value cannot be read.
+// return true only once the new value is durable. A value that cannot be read
+// is Unreadable, which isSet() treats as set.
 class FsUnverifiedFlag {
  public:
+  enum class State { Clear, Set, Unreadable };
   virtual ~FsUnverifiedFlag() = default;
-  virtual bool isSet() = 0;
+  virtual State state() = 0;
   virtual bool set() = 0;
   virtual bool clear() = 0;
+  bool isSet() { return state() != State::Clear; }
 };
 
 // The verified FS image this lamp advertises in HELLO and offers to peers.
@@ -63,25 +65,28 @@ class LocalFsImage {
 };
 
 // The NVS-backed flag: namespace "fs_ota", key "unverified", a u8. Its own
-// namespace, so a config reset never clears it. Reads the stored value once;
-// an absent key reads clear, and any other read error reads set.
+// namespace, so a config reset never clears it. Reads the stored value once a
+// boot; an absent namespace or key reads Clear, and any other read error reads
+// Unreadable.
 class NvsFsUnverifiedFlag final : public FsUnverifiedFlag {
  public:
-  bool isSet() override;
+  State state() override;
   bool set() override { return store(1); }
   bool clear() override { return store(0); }
 
  private:
   bool store(uint8_t v);
-  bool value_ = true;
+  State state_ = State::Unreadable;
   bool loaded_ = false;
 };
 
 // The erase of an FS receive: marks the partition unverified, stops
 // advertising it, unmounts it and then runs `erase`. Returns false when any
-// step fails, and runs no later step: a flag that cannot be set leaves the UI
-// mounted and advertised; an unmount that fails leaves the flag set.
-bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local,
+// step fails, and runs no later step. While `serving` (this lamp's FS
+// distributor is streaming from the partition) or when the flag cannot be
+// set, it touches nothing and the UI stays mounted and advertised; an unmount
+// that fails leaves the flag set.
+bool beginFsWrite(FsUnverifiedFlag& flag, LocalFsImage& local, bool serving,
                   bool (*unmount)(), const std::function<bool()>& erase);
 
 // Mounts the web UI files only while the partition is not unverified.
@@ -98,7 +103,8 @@ void refreshLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
 
 // Boot: a flag still set means a receive ended without verifying (abort,
 // reboot or power loss), so its bytes are wiped before the image is read for
-// advertising or anything mounts it.
+// advertising or anything mounts it. An Unreadable flag wipes nothing: the
+// partition stays unmounted and unadvertised until a boot reads the flag.
 void bootLocalImage(FsUnverifiedFlag& flag, LocalFsImage& local,
                     const std::function<bool()>& wipe,
                     const std::function<void()>& load);
@@ -110,6 +116,11 @@ struct FsPeer {
   bool hasDigest = false;
   bool needsFs = false;
 };
+
+// Whether this lamp asks peers for an FS image (HELLO_TLV_NEED_FS): it has no
+// image to advertise and its flag reads, so a received image can be marked
+// and cleared.
+bool needsFsImage(FsUnverifiedFlag& flag, const LocalFsImage& local);
 
 // Whether the peer wants this lamp's image: the image is offerable at
 // `runningVersion`, the peer runs that version, and the peer needs an FS or
