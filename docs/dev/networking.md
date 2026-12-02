@@ -138,9 +138,9 @@ Unknown TLV types are skipped by length (forward-compat); a receiver that doesn'
 header(6) + sourceMac(6) + wispVersion(4 LE) + flags(1) +
 paletteIdPrefix(8 utf-8, null-padded) +
 carriedFwChannel(16 utf-8, null-padded) + carriedFwVersion(4 LE) +
-tlv_count(1) + TLV trailer (v0x05+)
-= 45 bytes fixed (WISP_HELLO_FIXED_SIZE); wisp emits 46 (tlv_count=0),
-  cap WISP_HELLO_MAX_SIZE = 96
+tlv_count(1) + TLV trailer (v0x05+) + tag(8)
+= 45 bytes fixed (WISP_HELLO_FIXED_SIZE); wisp emits 54 (tlv_count=0, tag),
+  cap WISP_HELLO_MAX_SIZE = 96 before the tag
 flags bit 0 = paintMode, bit 1 = wifiConnected, bit 2 = sourceLive
 ```
 Bit 2 (`WISP_HELLO_FLAG_SOURCE_LIVE`) is the same signal as wispStatus
@@ -157,9 +157,9 @@ unknown types by length (forward-compat).
 
 **`MSG_WISP_CLAIM` (0x25)**, Wisp claim broadcast: the lamps this wisp currently paints, at the RSSI it hears each one. Peer wisps consume it for boundary arbitration; lamps accumulate the entries for `CHAR_WISP_CLAIMS` and display-slot admission.
 ```
-header(6) + sourceMac(6) + count(1) + entries[count*7]
+header(6) + sourceMac(6) + count(1) + entries[count*7] + tag(8)
   entry: lampMac(6) + int8 rssi(1)
-= 13..713 bytes  (count ≤ kMaxWispClaimEntries = 100)
+= 21..721 bytes  (count ≤ kMaxWispClaimEntries = 100)
 ```
 - **Sender**: wisp(s) only, keyed to the 2 s presence tick. `CLAIM` goes out with the HELLO on odd ticks (every ~4 s). `MSG_WISP_STATE` goes out every tick (~2 s) at a random 200 to 800 ms offset after the HELLO, in a loop pass of its own, so two fat frames never go out in one pass of the loop task (see `MSG_WISP_STATE` cadence). A paint-mode edge also emits `MSG_WISP_STATE` out of cadence for a prompt on/off. No gossip relay (direct radio range only).
 - **Full-set frame**: one v2 frame carries the whole claim set (up to `LampInventory::MAX_LAMPS` = 100 = the receiver's `WispFleetCache` capacity), so every claimed lamp refreshes each tick — no windowing, no rotation cursor. Past 100 claimed the extras are truncated cleanly (unreachable on one wisp).
@@ -168,8 +168,8 @@ header(6) + sourceMac(6) + count(1) + entries[count*7]
 
 **`MSG_WISP_PALETTE` (0x26)**, Wisp's canonical manual palette, broadcast for app convergence. The wisp is the source of truth for the manual palette so the same operator gets the same view regardless of which paired lamp they're talking to.
 ```
-header(6) + sourceMac(6) + count(1) + rgb[count*3] + w[count]
-= 13..213 bytes  (count ≤ kMaxWispPaletteColors = 50)
+header(6) + sourceMac(6) + count(1) + rgb[count*3] + w[count] + tag(8)
+= 21..221 bytes  (count ≤ kMaxWispPaletteColors = 50)
 ```
 - **Sender**: wisp(s) only. Lamps cache on receipt (dedup ring `wispPaletteDedup_`) and re-relay one hop only when heard direct; they never originate.
 - **Cadence**: piggybacked on the existing 30 s `emitStatus()` tick, emitted right after `MSG_CONTROL_OP wispStatus` in the same broadcast pass. Also fired on `triggerOnChange()` after a `setManualPalette` wispOp, so app edits propagate within ~2 s.
@@ -185,9 +185,11 @@ header(6) + sourceMac(6) + brightness(1) + driftRateMs(4 LE) +
 presenceFlags(1) + count(1) + entries[count*12] + w[count*2]
   entry: lampMac(6) + baseRGB(3) + shadeRGB(3)
   w:     baseW(1) + shadeW(1) per entry, in entry order (WISP_STATE_W_SIZE)
-+ optional TLV trailer (only after a W plane):
++ TLV trailer (only after a W plane, and then always, tlv_count 0 included):
   [tlv_count(1)] [type(1) len(1) value(len)] × tlv_count
-= 19..1470 bytes  (count ≤ WISP_STATE_MAX_ENTRIES = 103, ≤ ESPNOW_V2_FRAME_MAX)
++ tag(8)
+= 27..1470 bytes  (count ≤ WISP_STATE_MAX_ENTRIES = 103; the body before the
+  tag fits WISP_STATE_BODY_MAX = ESPNOW_V2_FRAME_MAX - 8 = 1462)
 ```
 
 | TLV | Type | Value |
@@ -202,7 +204,7 @@ The type ids share HELLO's 1-byte TLV registry (`presence.hpp`), outside its 0x0
 - **One fat frame per loop pass**: every STATE (paint-edge, burst copy and steady tick) waits in `PresenceBeacon::pump()` (`nextStateSend`) for a loop pass that sent no other fat frame: no HELLO, no CLAIM, no resend copy, and no `StatusEmitter::pump()` emit (wispStatus with its `MSG_WISP_PALETTE`, or wispConfig; `pump()` returns whether it ran one of those emits, and `loop()` passes that in). At most one STATE goes out per pass, the edge first, then a due burst copy, then the steady tick STATE, which waits for the next free pass when one of the others takes this one.
 - **Per-frame globals**: `brightness` (space brightness), `driftRateMs` (drift interval, matches `WispConfig::driftIntervalMs`), `presenceFlags` (the same bitfield as this tick's `MSG_WISP_HELLO` flags, incl `WISP_HELLO_FLAG_PAINT_MODE`).
 - **Encoding**: raw R, G, B per surface (base, shade) in each entry; W rides the W plane after the entries. `buildWispState` appends the plane when given a W buffer (the wisp always passes one when it packs entries). `parseWispState` sets `ParsedWispState::w` only when the frame is long enough for the whole plane, else `nullptr`, and the lamp reads W = 0 (`fillPendingWispState` / `wispStateColorsFor` in `pending_slots.hpp`). A parser that reads only `count*12` entry bytes ignores the plane, so the trailer needs no protocol version bump.
-- **Drift fade trailer**: `WispRoster::snapshotStateForBroadcast` packs a record for each claim mid-fade (target = the stored drift colours, time left from `fadeMs`), in the same lock and entry order as the entries, and `buildStateFrame` appends it with `appendWispStateDriftFade`. Each frame takes one of three forms (`wispStateDriftFadeRecordsToSend`): **full**, a record for every fading entry, whenever they fit the frame (any count up to `WISP_STATE_DRIFT_FADE_MAX_RECORDS` = 57 with all fading; 57 entries all fading is 1451 B); **partial**, past that line, as many records as fit beside the PARTIAL mark, taking turns round-robin across frames from where the last frame stopped, so with all 100 claims fading each frame carries 4 records (1468 B) and every lamp's record comes round within 25 frames (about 50 s at the 2 s cadence); **none**, no trailer at all when nothing is fading, byte-identical to a frame without the feature.
+- **Drift fade trailer**: `WispRoster::snapshotStateForBroadcast` packs a record for each claim mid-fade (target = the stored drift colours, time left from `fadeMs`), in the same lock and entry order as the entries, and `buildStateFrame` appends it with `appendWispStateDriftFade`. Each frame takes one of three forms (`wispStateDriftFadeRecordsToSend`): **full**, a record for every fading entry, whenever they fit the frame (any count up to `WISP_STATE_DRIFT_FADE_MAX_RECORDS` = 57 with all fading; 57 entries all fading is 1451 B); **partial**, past that line, as many records as fit beside the PARTIAL mark, taking turns round-robin across frames from where the last frame stopped, so with all 100 claims fading each frame carries 3 records (1457 B, 1465 B tagged) and every lamp's record comes round within 34 frames (about 68 s at the 2 s cadence); **none**, the zero count byte alone when nothing is fading. Every form fits `WISP_STATE_BODY_MAX` (1462), leaving room for the tag. Past 102 entries not even the PARTIAL mark fits beside the tag, so the frame carries the count byte alone; the wisp's 100-claim cap never gets there. `appendWispStateDriftFade` writes the count byte alone whenever the records asked for would not fit, so a frame with a W plane always ends in its count byte.
 - **Lamp drift fade**: `decodeOwnWispDriftFade` looks up the lamp's own record (`lookupWispDriftFade`) and checks the trailer's form (`walkWispDriftFade`) on the recv task before the slot copy, so only copies run under portMUX, and `Compositor::applyWispStateSlot` feeds each surface: with its record, `LayerStack::syncWispFade` fades the wisp layer to the target over the time left on `lamp::fade`'s curve, anchored at the lamp's own `now` (no shared clock). A record for a fade already heading to that target, ending within `kDriftRetimeToleranceMs` (1 s) of what it says, changes nothing, so repeats never restart it; otherwise the fade starts (or retimes) from the colour the layer shows, or from the plain colour while the layer is hidden, as when a lamp joins mid-fade. A partial frame without its record leaves a running fade be and otherwise eases to the plain colour. A full frame without its record, or a frame with no trailer, eases to the plain colour as before, ending any fade, which is how Manual, Off, palette snaps and claim changes reach the lamp. A malformed trailer reads as no record and the STATE still applies. A fade carries over only between frames of one unbroken paint from one wisp: after the lamp was dropped from STATE, went without a fresh STATE for `kWispStateFreshMs` (60 s), or its display wisp changed, a partial frame without its record takes the plain colour. `drainWispState` notifies the app when the colours the lamp is heading to change (`wispStateHeadingBaseColor` / `wispStateHeadingShadeColor`), once per drift step on a lamp with records, and `CHAR_WISP_STATUS` reports those colours. Lamps older than the trailer read the plain colours and step every frame, as below.
 - **Full-set frame**: one v2 frame carries the whole painted set; no windowing. `WISP_STATE_MAX_ENTRIES` (103) is derived as the most entries plus W plane that fit `ESPNOW_V2_FRAME_MAX` (1470), which keeps it above the wisp's claim cap (`WISP_ROSTER_MAX_LAMPS` = 100). Past the cap the extras truncate cleanly.
 - **Lamp-side cache**: each lamp accumulates per-lamp `{base, shade, lastSeenMs}` entries in `WispFleetCache` (capacity 100) from STATE entries (`LampRoster::cacheWispState` takes the drained STATE slot; base and shade are RGBW, W from the W plane, W = 0 when the frame has no plane), upserting per MAC with per-entry staleness eviction on the 60 s claim window. The cache holds the colours the wisp assigns, so the app's chips show where each lamp is going: an entry with a drift fade record caches the record's target (`fillPendingWispState` copies each other lamp's target over its entry and marks it in `PendingWispState::targeted`; the lamp's own entry keeps the frame colour for its render and caches its own record), every other entry its frame colour. A partial frame keeps the colours already cached for an entry it carries no record for, since that entry's frame colour is a fade's in-between; an entry not cached yet takes the frame colour. The partial frame does not say which of those entries are fading, so the keep holds for all of them. A lamp starting a new step keeps its previous target until its record comes round, and a fade shorter than its round-robin turn gets no record at all, so the chip can hold the step-before colour for one or more steps; one first cached from a partial frame keeps that frame's in-between the same way. Frames go partial once the fading records stop fitting beside the entries (`wispStateDriftFadeRecordsToSend`): 5 fading of 100 entries, 30 of 80. A shuffle, palette change, Manual colour or source switch ends every fade, so its frame has no records and every chip takes the new colours from it. Lamps older than the trailer cache the frame colours, in-between included. `MSG_WISP_CLAIM` entries accumulate the same way. The union of both fresh sets feeds the `CHAR_WISP_CLAIMS` blob (see below) so a lamp painted before its claim message arrives is not invisible.
@@ -212,6 +214,7 @@ The type ids share HELLO's 1-byte TLV registry (`presence.hpp`), outside its 0x0
 **`MSG_CONTROL_OP` (0x03)**, wisp control envelope. Unicast or broadcast.
 ```
 header(6) + targetMac(6) + sourceMac(6) + payloadLen(2 LE) + payload(N)
+  + tag(8) on the wisp's wispStatus / wispConfig
 ```
 `payload` is opaque to the relaying lamp: a `wispOp` exactly as the app wrote it to `CHAR_WISP_OP`, sealed or plaintext (see the wispOp framing below), or the wisp's plaintext `wispStatus` / `wispConfig` JSON. Each JSON payload carries a `char` tag. Lamps on older firmware also sent lamp settings here (`brightness`, `shadeColors`, `baseColors`, `expressionOp`, `knockout`).
 
@@ -410,7 +413,7 @@ sourceKind == 0xFF (OverrideSource::Any) means "restore from any source"
 ```
 header(6) + sourceMac(6) + targetMac(6) +
 surface(1) + sourceKind(1) + fadeDurationMs(2 LE) + brightness(1)
-= 23 bytes
+= 23 bytes, 31 from a wisp (+ tag(8))
 
 surface is Base/Shade/BaseAndShade (0x01/0x02/0x03); any other value,
 0xFF included, is rejected by the parser.
@@ -471,11 +474,13 @@ surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
 ```
 - **Known senders**: cascade fan-out (`ExpressionManager::maybeCascade`), and the app's Test, once it has played on the lamp and when its parameters set `cascadeEnabled`; snafu `Greeting::control()` on peer arrival — sends a fast glitch (`type="glitchy"`, `durationMin=durationMax=12`, `target=SHADE`) colored with the sender's stem first color (`config.base.colors[0]`). Only sent when the peer has a known ESP-NOW MAC (`hasMac=true`). A mushroom sends a spore as a broadcast-targeted command signed with the lamp key: `{"type":"flicker","target":2,"colors":"00ff8000","parameters":{"count":12,"durationMax":6000,"fire":0,"opacity":60,"fadeDuration":120}}`.
 
-### command_auth: shared-key tag on EVENT + COMMAND
+### command_auth: shared-key tag on EVENT, COMMAND and wisp frames
 
-MSG_EVENT and MSG_COMMAND are the two "force another lamp to do a thing" types, so both carry an 8-byte trailer: `HMAC-SHA256(key, frame_body)[:8]`, where `frame_body` is everything before the tag. `command_auth::appendTag()` writes it on send; `command_auth::verify()` checks it on receive, before the dedup-record, so a bad tag is dropped before it consumes a dedup slot. `MSG_CONTROL_OP` carries wisp control (a sealed wispOp the wisp decrypts) and does not use this.
+MSG_EVENT and MSG_COMMAND are the two "force another lamp to do a thing" types, so both carry an 8-byte trailer (`AUTH_TAG_SIZE`): `HMAC-SHA256(key, frame_body)[:8]`, where `frame_body` is everything before the tag. `command_auth::appendTag()` writes it on send; `command_auth::verify()` checks it on receive, before the dedup-record, so a bad tag is dropped before it consumes a dedup slot. The lamp's sealed wispOps to the wisp (`MSG_CONTROL_OP`) do not use this.
 
-The 32-byte key is baked in at build time from `LAMP_COMMAND_KEY_HEX` (a 64-char hex `-D` define). Key injection tracks the channel: `scripts/inject_command_key.py` injects nothing on a **dev** build (keyless/bench), and on **beta**/**stable** resolves the key from `LAMP_COMMAND_KEY_HEX` or `~/.lamp-os-command-key.hex`, FATALing if it's missing. Signed CI builds get the key via the `LAMP_COMMAND_KEY_HEX` secret.
+The wisp tags every frame it sends with the same trailer: HELLO, CLAIM, STATE, PALETTE, `MSG_OVERRIDE_BRIGHTNESS` and its wispStatus / wispConfig `MSG_CONTROL_OP`s. Every frame that admits or paints from a wisp keys on the in-frame `sourceMac`, which a sender sets freely, so every one of them carries the tag. The wisp appends it after the sequence critical section (`WISP_SEQ_PORTMUX`), and drops the frame when `appendTag()` returns 0: a missing body, a buffer without room for the tag, or a keyed HMAC failure, so a keyed wisp never sends a zero or missing tag. The tag ends every frame, so the frames keep three framing rules that stop a lamp reading it as payload: HELLO always writes its `tlv_count`, STATE always writes its TLV count byte after a W plane, and PALETTE and STATE always send the W plane when count > 0 (a tag could otherwise pass for a short W plane). Every wisp-frame parser checks `len <` a minimum and ignores the rest, so a lamp of any version, v1.3.1 included, reads a tagged frame to the same fields (`test_wisp_tag_compat` pins it, v1.3.1's STATE parser frozen in). The tag costs a lamp's relay slot 8 bytes: `wispRelay_` holds a tagged `WISP_PALETTE_MAX_SIZE` frame. A lamp does not check a wisp frame's tag: it relays and applies wisp frames as it would untagged ones.
+
+The 32-byte key is baked in at build time from `LAMP_COMMAND_KEY_HEX` (a 64-char hex `-D` define), read once at boot by `command_auth::initFromBuild()` before the receive callback registers, and lock-free after that. Both firmwares log `[auth] command key: present` or `absent` at boot. Key injection tracks the channel: `scripts/inject_command_key.py`, wired into the lamp and every wisp board env, injects nothing on a **dev** build (keyless/bench), and on **beta**/**stable** resolves the key from `LAMP_COMMAND_KEY_HEX` or `~/.lamp-os-command-key.hex`, failing the build if it's missing. Signed CI builds, the wisp's included, get the key via the `LAMP_COMMAND_KEY_HEX` secret. The library is `lampos-command-auth` under `software/shared`.
 
 - **Keyless build** (no key compiled in): `appendTag()` writes 8 zero bytes so the frame stays a uniform size that keyed peers still parse, and `verify()` returns true (can't verify => permissive). Dev builds mesh and cascade normally.
 - **Keyed build**: `verify()` accepts only a constant-time match. A keyed lamp drops EVENT/COMMAND from a keyless dev build because its tag is zeros.
