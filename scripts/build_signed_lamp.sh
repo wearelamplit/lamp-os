@@ -20,6 +20,9 @@
 #   PORT     esptool port (required with --flash)
 #   DEBUG    1 to force -D LAMP_DEBUG on a signed build (bench serial logs). A
 #            shipping beta/stable is quiet; use only for bench measurement.
+#   BENCH_FS_CORRUPT  a spiffs partition offset (e.g. 0x1a2b): the build flips
+#            that byte in every FS image it streams to a peer. Bench only, to
+#            check a receiver never serves a forged web UI.
 set -euo pipefail
 
 VARIANT="${VARIANT:-standard}"
@@ -41,6 +44,10 @@ fi
 EXTRA_FLAGS=""
 [ "${DEBUG:-0}" = "1" ] && EXTRA_FLAGS="-D LAMP_DEBUG" && \
   echo "[build_signed] DEBUG=1 — forcing LAMP_DEBUG on a signed build (bench measurement only)."
+if [ -n "${BENCH_FS_CORRUPT:-}" ]; then
+  EXTRA_FLAGS="$EXTRA_FLAGS -D LAMP_BENCH_FS_CORRUPT=$BENCH_FS_CORRUPT"
+  echo "[build_signed] BENCH_FS_CORRUPT=$BENCH_FS_CORRUPT — this build streams a corrupted FS image (bench only)."
+fi
 
 echo "[build_signed] building $ENV on channel '$CHANNEL' (signed)..."
 (

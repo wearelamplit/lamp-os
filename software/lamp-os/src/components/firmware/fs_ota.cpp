@@ -17,12 +17,14 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "components/firmware/firmware_distributor.hpp"
 #include "components/firmware/firmware_receiver.hpp"
 #include "components/firmware/fs_signature.hpp"
+#include "components/firmware/fs_verify.hpp"
 #include "components/network/protocol/lamp_protocol.hpp"
 #include "components/webapp/webapp.hpp"
 #include "version.hpp"
@@ -31,10 +33,6 @@ namespace fs_ota {
 namespace {
 
 namespace lp = lamp_protocol;
-
-// Upper bound on a single SPIFFS asset (the partition is 192 KB). Guards the
-// boot-time enumeration against a bogus file size aborting a vector resize.
-constexpr size_t kMaxAssetBytes = 262144;
 
 // The FS receiver + distributor reuse the firmware OTA engine via hooks; they
 // target the spiffs partition and emit MSG_FS_*.
@@ -45,18 +43,17 @@ lamp::FirmwareDistributor s_fsDistributor;
 lamp::FirmwareReceiver*    s_fwRecv = nullptr;
 lamp::FirmwareDistributor* s_fwDist = nullptr;
 
-const esp_partition_t* s_spiffsPart   = nullptr;
-uint8_t                s_localDigest[32] = {0};
-bool                   s_localDigestReady = false;
-// The fw.lsig ed25519 signature over the manifest digest, carried in the OFFER
-// auth trailer so a receiver verifies before erasing its live web UI.
-uint8_t                s_localSignature[64] = {0};
-bool                   s_localSigReady = false;
-// Version stamped in fw.lsig. Distribution self-gate: only OFFER the FS
-// image when this equals the running firmware version (a firmware-OTA'd lamp
-// whose SPIFFS is still the stale older image must NOT push it back, or it
-// corrupts the seed before the receiver's verify can reject it).
-uint32_t               s_localFsVersion = 0;
+const esp_partition_t* s_spiffsPart = nullptr;
+// The verified image this lamp advertises and offers. Its fw.lsig version is
+// the distribution self-gate: only OFFER the FS image when it equals the
+// running firmware version (a firmware-OTA'd lamp whose SPIFFS is still the
+// stale older image must NOT push it back, or it corrupts the seed before the
+// receiver's verify can reject it).
+lamp::firmware::LocalFsImage s_local;
+
+// Set from just before the first erase of an FS receive until the written
+// image verifies or the partition is wiped.
+lamp::firmware::NvsFsUnverifiedFlag s_unverified;
 
 // A digest pass reads one file at a time; each further slot costs a cache page
 // and an fd in the pass's mount.
@@ -109,8 +106,9 @@ int readAt(const char* path, size_t off, size_t want, uint8_t* out) {
 
 // The web UI files must be mounted. Fills `files` (excluding fw.lsig) with
 // STREAMING readers (each re-opens its file per read) and `lsig` with the
-// fw.lsig bytes.
-// Returns true iff fw.lsig was present. Streaming, not whole-file buffering, is
+// fw.lsig bytes. Returns true iff the root holds exactly one fw.lsig and no
+// entry classifyFsEntry rejects, so every name the web server can open is one
+// the digest covers. Streaming, not whole-file buffering, is
 // deliberate: a ~44 KB contiguous vector resize can fail under heap
 // fragmentation (WiFi + BLE + AsyncWebServer all resident) and abort() under
 // -fno-exceptions, a boot-time crash loop. Re-opening per 4 KB read is slow
@@ -132,23 +130,21 @@ bool enumerateManifest(std::vector<lamp::firmware::FsManifestFile>& files,
   if (!dir) return false;
   bool haveLsig = false;
   while (const dirent* entry = readdir(dir.get())) {
-    if (entry->d_type != DT_REG && entry->d_type != DT_DIR) continue;
     const int len =
         std::snprintf(path, sizeof(path), "%s/%s", mount, entry->d_name);
     if (len < 0 || len >= static_cast<int>(sizeof(path))) return false;
     struct stat st;
-    if (stat(path, &st) != 0) continue;
-    // Canonical name: the basename, so it matches sign_fs.py's flat basenames
-    // (the host/device agreement hinge).
-    const std::string name = pathToFileName(entry->d_name);
-    const size_t sz = static_cast<size_t>(st.st_size);
-    // A real UI asset can't be empty or exceed the partition; skip ghosts.
-    if (name.empty() || sz == 0 || sz > kMaxAssetBytes) continue;
-    if (name == lamp::firmware::kFsSigName) {
+    const bool statOk = stat(path, &st) == 0;
+    const size_t sz = statOk ? static_cast<size_t>(st.st_size) : 0;
+    const lamp::firmware::FsEntryKind kind = lamp::firmware::classifyFsEntry(
+        entry->d_name, entry->d_type == DT_REG, statOk, sz);
+    if (kind == lamp::firmware::FsEntryKind::Reject) return false;
+    const std::string name = entry->d_name;
+    if (kind == lamp::firmware::FsEntryKind::Signature) {
+      if (haveLsig) return false;
       // Only a kFsSigLen file is ever usable; reading any other size into RAM
-      // (up to kMaxAssetBytes, from an image not yet verified) buys nothing.
+      // from an image not yet verified buys nothing.
       haveLsig = true;
-      lsig.clear();
       if (sz != lamp::firmware::kFsSigLen) continue;
       lsig.resize(sz);
       if (readAt(path, 0, sz, lsig.data()) != static_cast<int>(sz)) {
@@ -168,36 +164,75 @@ bool enumerateManifest(std::vector<lamp::firmware::FsManifestFile>& files,
   return haveLsig;
 }
 
-void computeLocalDigest() {
-  s_localDigestReady = false;
-  s_localSigReady = false;
-  s_localFsVersion = 0;
+// Reads the partition's digest and fw.lsig into s_local. Only through
+// refreshLocalImage or bootLocalImage, which skip an unverified partition.
+void loadLocalImage() {
   const DigestPassMount mount;
   if (!mount.mounted()) return;
   std::vector<lamp::firmware::FsManifestFile> files;
   std::vector<uint8_t> lsig;
   if (!enumerateManifest(files, lsig)) return;
+  const uint8_t* signature = nullptr;
+  uint32_t version = 0;
   if (lsig.size() == lamp::firmware::kFsSigLen) {
     const uint8_t* v = lsig.data() + lamp::firmware::kFsSigVersionOffset;
-    s_localFsVersion = static_cast<uint32_t>(v[0]) |
-                       (static_cast<uint32_t>(v[1]) << 8) |
-                       (static_cast<uint32_t>(v[2]) << 16) |
-                       (static_cast<uint32_t>(v[3]) << 24);
-    std::memcpy(s_localSignature,
-                lsig.data() + lamp::firmware::kFsSigSignatureOffset,
-                lamp::firmware::kFsSigSignatureLen);
-    s_localSigReady = true;
+    version = static_cast<uint32_t>(v[0]) | (static_cast<uint32_t>(v[1]) << 8) |
+              (static_cast<uint32_t>(v[2]) << 16) |
+              (static_cast<uint32_t>(v[3]) << 24);
+    signature = lsig.data() + lamp::firmware::kFsSigSignatureOffset;
   }
-  if (lamp::firmware::computeFsManifestDigest(files, s_localDigest)) {
-    s_localDigestReady = true;
-  }
+  uint8_t digest[32];
+  const bool haveDigest = lamp::firmware::computeFsManifestDigest(files, digest);
+  s_local.load(haveDigest ? digest : nullptr, signature, version);
 }
 
-// Unmount SPIFFS before the receiver erases+writes the partition raw (a
-// mounted SPIFFS would corrupt on raw writes), then hand it the partition.
-const void* fsRecvPartition() {
+const void* fsPartition() { return static_cast<const void*>(s_spiffsPart); }
+
+// Erases the whole spiffs partition.
+bool wipeSpiffs() {
+  size_t failedOff = 0;
+  const bool ok = s_spiffsPart &&
+                  lamp::eraseOtaRegion(s_spiffsPart, s_spiffsPart->size,
+                                       &failedOff) == ESP_OK;
+#ifdef LAMP_DEBUG
+  Serial.printf("[fs_ota] wipe %s (off=%u)\n", ok ? "ok" : "FAILED",
+                (unsigned)failedOff);
+#endif
+  return ok;
+}
+
+// SPIFFS.end() returns without unmounting when the unregister fails.
+bool unmountUiFiles() {
   SPIFFS.end();
-  return static_cast<const void*>(s_spiffsPart);
+  return !esp_spiffs_mounted(nullptr);
+}
+
+// The receiver's erase: a mounted SPIFFS would corrupt on raw writes, and the
+// web server must not serve the partition mid-write.
+bool fsEraseForWrite(const void* partition, size_t len, size_t* failedOff) {
+  struct Erase {
+    const esp_partition_t* part;
+    size_t len;
+    size_t* failedOff;
+    esp_err_t err;
+  } e{static_cast<const esp_partition_t*>(partition), len, failedOff, ESP_OK};
+  // Captures one pointer, so std::function holds it without a heap block
+  // while flag.set() may create the NVS namespace.
+  const bool ok = lamp::firmware::beginFsWrite(
+      s_unverified, s_local, s_fsDistributor.isInProgress(), &unmountUiFiles,
+      [&e] {
+        e.err = lamp::eraseOtaRegion(e.part, e.len, e.failedOff);
+        return e.err == ESP_OK;
+      });
+#ifdef LAMP_DEBUG
+  if (!ok) {
+    Serial.printf("[fs_ota] erase for write FAILED: serving=%d flag=%d "
+                  "err=0x%X\n",
+                  (int)s_fsDistributor.isInProgress(),
+                  (int)s_unverified.isSet(), (unsigned)e.err);
+  }
+#endif
+  return ok;
 }
 
 bool fsShouldAccept(uint32_t offerVersion, const uint8_t* offerDigestPrefix) {
@@ -207,68 +242,57 @@ bool fsShouldAccept(uint32_t offerVersion, const uint8_t* offerDigestPrefix) {
   // Version-coupled: only an FS image stamped with the running firmware
   // version, and only if its content differs from the local image.
   if (offerVersion != lamp::FIRMWARE_VERSION) return false;
-  if (!s_localDigestReady) return true;  // no local image → take anything at this version
-  return std::memcmp(offerDigestPrefix, s_localDigest,
-                     lp::FW_SHA256_PREFIX_LEN) != 0;
+  const uint8_t* local = s_local.digestPrefix();
+  if (!local) return true;  // no local image → take anything at this version
+  return std::memcmp(offerDigestPrefix, local, lp::FW_SHA256_PREFIX_LEN) != 0;
 }
 
 lp::FwResultStatus fsVerify(const void* /*partition*/, uint32_t expectedVersion,
                             const uint8_t* offerDigest) {
-  // The receiver already wrote the spiffs partition raw; mount it read-only
-  // and verify the LOGICAL contents (raw bytes carry per-lamp metadata).
-  webapp::remountUiFiles();
-  const DigestPassMount mount;
-  if (!mount.mounted()) return lp::FwResultStatus::FsMountFail;
-  std::vector<lamp::firmware::FsManifestFile> files;
-  std::vector<uint8_t> lsig;
-  if (!enumerateManifest(files, lsig) ||
-      lsig.size() != lamp::firmware::kFsSigLen) {
-    return lp::FwResultStatus::FsDigestMismatch;
-  }
-  // Bind the written image to the offer-time verified digest before trusting the
-  // embedded signature, so a source can't pass a verified offer then write
-  // different (also-signed) content. Same streamed-vs-offered digest check as
-  // the firmware path.
-  uint8_t manifestDigest[32];
-  if (!lamp::firmware::computeFsManifestDigest(files, manifestDigest)) {
-    return lp::FwResultStatus::FsDigestMismatch;
-  }
-  if (offerDigest && std::memcmp(manifestDigest, offerDigest,
-                                 lp::FW_SHA256_FULL_LEN) != 0) {
-    return lp::FwResultStatus::OfferShaMismatch;
-  }
-  uint32_t footerVersion = 0;
-  if (!lamp::firmware::verifyFsManifest(files, lsig.data(), lsig.size(),
-                                        &footerVersion)) {
-    return lp::FwResultStatus::SignatureFail;
-  }
-  if (footerVersion != expectedVersion) {
-    return lp::FwResultStatus::VersionMismatch;
-  }
-  return lp::FwResultStatus::Success;
+  // The receiver already wrote the spiffs partition raw; verify the LOGICAL
+  // contents (raw bytes carry per-lamp metadata) through a digest-pass mount.
+  // The web server's SPIFFS object stays unmounted from eraseForWrite until
+  // publish, so it never serves this mount.
+  std::optional<DigestPassMount> pass;
+  pass.emplace();
+  lamp::firmware::FsWrittenImage image;
+  image.mounted = pass->mounted();
+  if (image.mounted) image.listed = enumerateManifest(image.files, image.lsig);
+  const lp::FwResultStatus rc = lamp::firmware::fsVerifyFiles(
+      image, offerDigest, expectedVersion, s_unverified,
+      [&pass] {
+        pass.reset();
+        webapp::remountUiFiles();
+      },
+      [&pass] {
+        pass.reset();
+        return wipeSpiffs();
+      });
+#ifdef LAMP_DEBUG
+  const bool ok = rc == lp::FwResultStatus::Success;
+  Serial.printf("[fs_ota] written verdict=%s rc=%u%s\n", ok ? "ok" : "fail",
+                (unsigned)rc,
+                ok && s_unverified.isSet() ? " flag clear FAILED, UI unmounted"
+                                           : "");
+#endif
+  return rc;
 }
 
 // Post-verify, no reboot: refresh the local digest so HELLO advertises the new
 // fingerprint (peers observe convergence).
 void fsFinalize() {
-  computeLocalDigest();
+  lamp::firmware::refreshLocalImage(s_unverified, s_local, &loadLocalImage);
 #ifdef LAMP_DEBUG
-  Serial.printf("[fs_ota] applied (no reboot); digestReady=%d version=0x%08lx\n",
-                (int)s_localDigestReady, (unsigned long)s_localFsVersion);
+  Serial.printf("[fs_ota] applied (no reboot); digestReady=%d\n",
+                (int)s_local.hasDigest());
 #endif
 }
 
-// Read-only source; SPIFFS files don't change at runtime so no unmount needed.
-const void* fsDistPartition() { return static_cast<const void*>(s_spiffsPart); }
-
 bool fsLengthAndDigest(uint32_t* outLen, uint8_t outPrefix[8],
                        uint8_t outFullDigest[32], uint8_t outSignature[64]) {
-  if (!s_spiffsPart || !s_localDigestReady || !s_localSigReady) return false;
-  *outLen = s_spiffsPart->size;  // mkspiffs pads the image to the partition size
-  std::memcpy(outPrefix, s_localDigest, lp::FW_SHA256_PREFIX_LEN);
-  std::memcpy(outFullDigest, s_localDigest, lp::FW_SHA256_FULL_LEN);
-  std::memcpy(outSignature, s_localSignature, lp::FW_SIG_LEN);
-  return true;
+  return s_spiffsPart &&
+         s_local.snapshotForOffer(s_spiffsPart->size, outLen, outPrefix,
+                                  outFullDigest, outSignature);
 }
 
 // For the FS receiver: is the firmware OTA path busy?
@@ -278,7 +302,8 @@ bool firmwarePathBusy() {
 }
 
 const lamp::FsReceiverHooks kRecvHooks = {
-    /*partition=*/   &fsRecvPartition,
+    /*partition=*/   &fsPartition,
+    /*eraseForWrite=*/&fsEraseForWrite,
     /*shouldAccept=*/&fsShouldAccept,
     /*verify=*/      &fsVerify,
     /*finalize=*/    &fsFinalize,
@@ -287,7 +312,7 @@ const lamp::FsReceiverHooks kRecvHooks = {
     /*resultType=*/  lp::MSG_FS_RESULT,
 };
 const lamp::FsDistributorHooks kDistHooks = {
-    /*partition=*/      &fsDistPartition,
+    /*partition=*/      &fsPartition,
     /*lengthAndDigest=*/&fsLengthAndDigest,
     /*offerType=*/      lp::MSG_FS_OFFER,
     /*chunkType=*/      lp::MSG_FS_CHUNK,
@@ -301,6 +326,8 @@ bool fsPathBusy() {
 }
 
 bool fsReceiving() { return s_fsReceiver.isInProgress(); }
+
+lamp::firmware::FsUnverifiedFlag& unverifiedFlag() { return s_unverified; }
 
 void begin(lamp::FirmwareTransport* meshTransport,
            lamp::FirmwareReceiver* fwReceiver,
@@ -317,9 +344,11 @@ void begin(lamp::FirmwareTransport* meshTransport,
     return;
   }
 
-  // Compute the local image digest BEFORE the distributor begins (its hook
-  // reads it to advertise the OFFER fingerprint).
-  computeLocalDigest();
+  // Wipe what a receive left unverified (abort, reboot or power loss
+  // mid-write), then read the local image digest BEFORE the distributor begins
+  // (its hook reads it to advertise the OFFER fingerprint).
+  lamp::firmware::bootLocalImage(s_unverified, s_local, &wipeSpiffs,
+                                 &loadLocalImage);
 
   s_fsReceiver.setFsHooks(&kRecvHooks);
   s_fsReceiver.setBusyGuard(&firmwarePathBusy);
@@ -333,7 +362,7 @@ void begin(lamp::FirmwareTransport* meshTransport,
 
 #ifdef LAMP_DEBUG
   Serial.printf("[fs_ota] online; spiffs=%uB digestReady=%d\n",
-                (unsigned)s_spiffsPart->size, (int)s_localDigestReady);
+                (unsigned)s_spiffsPart->size, (int)s_local.hasDigest());
 #endif
 }
 
@@ -342,38 +371,34 @@ void tick(uint32_t nowMs) {
   s_fsDistributor.tick(nowMs);
 }
 
-const uint8_t* localDigestPrefix() {
-  return s_localDigestReady ? s_localDigest : nullptr;
-}
+const uint8_t* localDigestPrefix() { return s_local.digestPrefix(); }
 
 bool needsFs() {
   // FS-capable (partition present) but no valid local digest → SPIFFS
-  // unmountable / empty. The offer a peer sends is version-coupled to its own
-  // running firmware, and this lamp runs that same version, so no extra gate is
-  // needed. A digest-having lamp advertises via FS_STATE instead.
-  return s_spiffsPart && !s_localDigestReady;
+  // unmountable / empty / unverified. The offer a peer sends is version-coupled
+  // to its own running firmware, and this lamp runs that same version, so no
+  // extra gate is needed. A digest-having lamp advertises via FS_STATE instead.
+  return s_spiffsPart &&
+         lamp::firmware::needsFsImage(s_unverified, s_local);
 }
 
 void considerPeer(const uint8_t peerMac[6], uint32_t peerFwVersion,
                   uint8_t peerProtocolVersion, uint32_t nowMs,
                   const char* peerFwChannel, const uint8_t* peerFsDigest,
                   bool peerHasFsDigest, bool peerNeedsFs, bool peerLinkHeld) {
-  // A peer with no digest and no need-FS flag is legacy / FS-disabled → skip.
-  // A need-FS peer (empty/unmountable FS) has no digest to compare, so it takes
-  // the offer unconditionally below.
-  if ((!peerHasFsDigest && !peerNeedsFs) || !s_localDigestReady) return;
-  // Self-version gate: only distribute an FS image that matches the running
-  // firmware. A lamp firmware-OTA'd to vN whose SPIFFS is still the stale vN-1
-  // image must not push it (the OFFER advertises the firmware version, so a
-  // peer can't tell the content is stale until verify, by which point it has
-  // already overwritten its good image). Keeps FS distribution directional.
-  if (s_localFsVersion != lamp::FIRMWARE_VERSION) return;
-  // Version coupling: the peer must be running this firmware version.
-  if (peerFwVersion != lamp::FIRMWARE_VERSION) return;
-  // A need-FS peer has no digest to compare; it always wants the image. A peer
-  // with a digest that already matches ours needs nothing.
-  if (peerHasFsDigest &&
-      std::memcmp(peerFsDigest, s_localDigest, lp::FW_SHA256_PREFIX_LEN) == 0) {
+  // Offer only a verified image whose fw.lsig version is the running firmware's
+  // and which is the one the distributor cached at begin. A lamp firmware-OTA'd
+  // to vN whose SPIFFS is still the stale vN-1 image must not push it (the
+  // OFFER advertises the firmware version, so a peer can't tell the content is
+  // stale until verify, by which point it has already overwritten its good
+  // image). Keeps FS distribution directional. An image received after begin
+  // would stream under the cached digest, and the receiver would wipe it.
+  lamp::firmware::FsPeer peer;
+  peer.fwVersion = peerFwVersion;
+  peer.digestPrefix = peerFsDigest;
+  peer.hasDigest = peerHasFsDigest;
+  peer.needsFs = peerNeedsFs;
+  if (!lamp::firmware::fsOfferWanted(s_local, lamp::FIRMWARE_VERSION, peer)) {
     return;
   }
   // Don't distribute while any OTA (FS or firmware) is mid-flow. A station on

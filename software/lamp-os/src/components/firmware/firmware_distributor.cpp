@@ -454,6 +454,15 @@ int FirmwareDistributor::streamOneChunk(uint32_t nowMs) {
     return 2;
   }
 
+#ifdef LAMP_BENCH_FS_CORRUPT
+  // Bench only: flips the byte at this spiffs partition offset in every FS
+  // stream, so a receiver gets a genuine offer followed by one forged byte.
+  if (fsHooks_ && LAMP_BENCH_FS_CORRUPT >= offset &&
+      LAMP_BENCH_FS_CORRUPT < offset + want) {
+    scratch[LAMP_BENCH_FS_CORRUPT - offset] ^= 0xFF;
+  }
+#endif
+
   // seqCounter_ is touched by streamOneChunk + sendOfferFrame + emitDone;
   // all are called from non-recv contexts (streaming task / Core 1) but
   // bump under mux for safety.

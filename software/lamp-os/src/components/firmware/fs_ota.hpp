@@ -6,14 +6,18 @@
 //
 // It owns a second FirmwareReceiver + FirmwareDistributor wired to the spiffs
 // partition + the FS verify (mount + manifest digest + ed25519 against
-// fw.lsig). Inbound MSG_FS_* frames are routed here by mesh_link; outbound
-// MSG_FS_* are emitted by the FS instances. A cross-OTA busy guard keeps the
-// FS and firmware paths from running concurrently (shared erase machinery).
+// fw.lsig, see fs_verify.hpp). Inbound MSG_FS_* frames are routed here by
+// mesh_link; outbound MSG_FS_* are emitted by the FS instances. A cross-OTA
+// busy guard keeps the FS and firmware paths from running concurrently
+// (shared erase machinery).
 
 #include <cstddef>
 #include <cstdint>
 
 namespace lamp {
+namespace firmware {
+class FsUnverifiedFlag;
+}
 class FirmwareTransport;
 class FirmwareReceiver;
 class FirmwareDistributor;
@@ -47,13 +51,18 @@ bool fsPathBusy();
 // True while an FS image is being received.
 bool fsReceiving();
 
+// The persisted flag that holds the web UI partition unverified. The web
+// server mounts the UI files only through lamp::firmware::mountIfVerified.
+lamp::firmware::FsUnverifiedFlag& unverifiedFlag();
+
 // 8-byte prefix of the local FS manifest digest for HELLO_TLV_FS_STATE, or
-// nullptr if not yet computed (SPIFFS unmountable / empty).
+// nullptr if not yet computed (SPIFFS unmountable / empty / unverified).
 const uint8_t* localDigestPrefix();
 
 // True when FS-capable at the running firmware version but with no valid local
-// digest (SPIFFS unmountable / empty). Drives HELLO_TLV_NEED_FS so peers offer
-// the UI image to a lamp that can't compute a digest to advertise a mismatch.
+// digest (SPIFFS unmountable / empty / unverified). Drives HELLO_TLV_NEED_FS so
+// peers offer the UI image to a lamp that can't compute a digest to advertise
+// a mismatch.
 bool needsFs();
 
 // Offer the FS image to a peer if it needs it: peer at this firmware version,
