@@ -1,39 +1,39 @@
 #!/usr/bin/env python3
-"""PIO post-build hook: append the LSIG footer to firmware.bin.
+"""PIO post-build hook: append the DSIG block and the LSIG footer to firmware.bin.
 
-Wired from software/lamp-os/platformio.ini as
+Wired from software/lamp-os/platformio.ini and software/wisp/platformio.ini as
   extra_scripts = post:../../scripts/sign_firmware.py
-inside [env:upesy_wroom]. PIO passes the build env via Import("env").
+PIO passes the build env via Import("env").
 
-Output: $BUILD_DIR/firmware-signed.bin = firmware.bin || LSIG_footer(96 B).
+Output: $BUILD_DIR/firmware-signed.bin, also written over firmware.bin:
 
-LSIG footer byte layout (canonical — see
+  firmware.bin (L bytes) || DSIG (68 B) || LSIG footer (96 B)
+
+DSIG block: magic "LDSG" || ed25519 signature over the 84-byte image
+descriptor from build_descriptor(). For firmware the descriptor carries the
+kind (`custom_image_kind` project option: lamp = 1, the default, or wisp = 3),
+the LSIG channel, the version, length L, a zero build id and sha256(firmware.bin).
+
+LSIG footer byte layout (canonical: see
 software/lamp-os/src/components/firmware/firmware_signature.hpp):
 
   offset  size  field
   0       4     magic "LSIG"
-  4       8     channel — zero-padded ASCII
-  12      4     firmware version — packed (major<<16)|(minor<<8)|patch, LE
-  16      4     signedRegionLen — imageLen - 96, LE
-  20      12    reserved (zeros)
+  4       16    channel, zero-padded ASCII `{type}-{channel}`
+  20      4     firmware version, packed (major<<16)|(minor<<8)|patch, LE
+  24      4     signedRegionLen = imageLen - 96 = L + 68, LE
+  28      4     reserved (zeros)
   32      64    ed25519 signature over SHA256(image[0..signedRegionLen))
 
-NOTE (2026-06-05): the ed25519 signature is over the 32-byte SHA-256
-DIGEST of the signed region, not the raw signed region. This is what
-lets the lamp verify the image in ~4 KB of stack instead of allocating
-the full 1.4 MB firmware buffer on its ~280 KB heap; verifySignedFirmware
-streams SHA-256 in 4 KB blocks via the FirmwareByteReader and then
-ed25519-verifies the digest. The at-rest LSIG layout is unchanged —
-only the contents of the 64-byte signature field changed meaning.
-
-Idempotency: skip re-signing if firmware-signed.bin is newer than both
-firmware.bin AND the private key. PIO calls post-build on every link;
-without this guard the script would re-sign on every incremental compile
-that didn't change the .bin (e.g. partial-link with no source delta).
+The LSIG signature covers firmware.bin || DSIG, so a lamp that knows only the
+LSIG footer verifies the image as it always has and never reads the DSIG.
+Signing the 32-byte digest instead of the region lets the lamp verify in a
+4 KB streaming buffer rather than holding the 1.4 MB image on its heap.
 
 Also runs standalone (no PIO env) for ad-hoc signing during testing:
   python3 scripts/sign_firmware.py path/to/firmware.bin
-The standalone path writes firmware-signed.bin alongside the input.
+The standalone path writes firmware-signed.bin alongside the input and signs
+the lamp kind.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ import hashlib
 import os
 import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -83,6 +84,18 @@ LSIG_VERSION_OFFSET = 20
 LSIG_SIGNED_LEN_OFFSET = 24
 LSIG_SIGNATURE_OFFSET = 32
 
+DSIG_MAGIC = b"LDSG"
+DSIG_LEN = 68
+
+# Image descriptor: the 84-byte message the DSIG signature covers. The tag
+# keeps it from ever verifying as a legacy 32-byte digest signature.
+DESCRIPTOR_TAG = b"LAMPOS-IMGDESC-1"
+DESCRIPTOR_LEN = 84
+KIND_LAMP = 1
+KIND_FS = 2
+KIND_WISP = 3
+IMAGE_KINDS = {"lamp": KIND_LAMP, "wisp": KIND_WISP}
+
 # Must match inject_firmware_channel.py's default: that hook sets the compiled
 # FIRMWARE_CHANNEL, this one sets the LSIG footer channel and decides whether to
 # sign at all. If the two defaults diverge, an unset build compiles for one
@@ -93,8 +106,14 @@ DEFAULT_CHANNEL = "dev"
 def _channel_is_dev() -> bool:
     """Dev is the keyless, unsigned, OTA-island channel. Reads the same env var
     inject_firmware_channel does, so the sign decision tracks the compiled slot."""
+    return _channel_base() == "dev"
+
+
+def _channel_base() -> str:
+    """The channel suffix (dev, beta, stable), read and stripped the way
+    inject_firmware_channel.py reads it."""
     base = (os.environ.get("LAMP_FIRMWARE_CHANNEL") or DEFAULT_CHANNEL).strip()
-    return (base or DEFAULT_CHANNEL) == "dev"
+    return base or DEFAULT_CHANNEL
 
 
 def _read_private_key(path: Path) -> bytes:
@@ -198,9 +217,7 @@ def _resolve_channel(env=None) -> bytes:
     `custom_lamp_variant` option set in `[env:upesy_wroom_<variant>]`. When
     running without PIO (CLI re-sign), the caller passes
     `LAMP_FIRMWARE_CHANNEL` as the literal combined string."""
-    base = os.environ.get("LAMP_FIRMWARE_CHANNEL") or DEFAULT_CHANNEL
-    if not base.strip():
-        base = DEFAULT_CHANNEL
+    base = _channel_base()
     variant = None
     if env is not None:
         try:
@@ -220,6 +237,76 @@ def _resolve_channel(env=None) -> bytes:
         )
         sys.exit(1)
     return encoded.ljust(LSIG_CHANNEL_LEN, b"\x00")
+
+
+def _resolve_kind(env=None) -> int:
+    """The descriptor kind from the env's `custom_image_kind` option; lamp when
+    unset or when signing from the CLI."""
+    name = "lamp"
+    if env is not None:
+        name = str(env.GetProjectOption("custom_image_kind", "lamp")).strip()
+    if name not in IMAGE_KINDS:
+        print(
+            f"[sign] FATAL: custom_image_kind {name!r} is not one of "
+            f"{sorted(IMAGE_KINDS)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return IMAGE_KINDS[name]
+
+
+def build_id(repo_root: Path) -> bytes:
+    """First 8 bytes of the HEAD commit SHA: the build id FS descriptors carry
+    and inject_version.py compiles in as LAMP_FW_BUILD_ID."""
+    r = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        capture_output=True, text=True,
+    )
+    sha = r.stdout.strip()
+    if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+        print(
+            f"[sign] FATAL: no commit SHA for the build id at {repo_root}: "
+            f"{r.stderr.strip() or sha!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return bytes.fromhex(sha[:16])
+
+
+def build_descriptor(
+    kind: int,
+    channel: bytes,
+    version: int,
+    length: int,
+    digest: bytes,
+    build: bytes = bytes(8),
+) -> bytes:
+    """The 84-byte image descriptor a DSIG signature covers.
+
+      offset  size  field
+      0       16    tag "LAMPOS-IMGDESC-1"
+      16      1     kind: 1 lamp firmware, 2 lamp web-UI FS, 3 wisp firmware
+      17      3     zero
+      20      16    channel, zero-padded (firmware `{type}-{channel}`, FS the suffix)
+      36      4     version, packed, LE
+      40      4     length the digest covers (firmware); 0 (FS)
+      44      8     build id (FS); zero for firmware
+      52      32    digest: sha256(image[0..length)) or the FS manifest digest
+    """
+    if kind not in (KIND_LAMP, KIND_FS, KIND_WISP):
+        raise ValueError(f"unknown image kind {kind}")
+    if len(channel) != LSIG_CHANNEL_LEN or len(build) != 8 or len(digest) != 32:
+        raise ValueError("channel must be 16 bytes, build id 8, digest 32")
+    message = (
+        DESCRIPTOR_TAG
+        + bytes([kind, 0, 0, 0])
+        + channel
+        + struct.pack("<II", version, length)
+        + build
+        + digest
+    )
+    assert len(message) == DESCRIPTOR_LEN
+    return message
 
 
 def _sign_bytes(message: bytes, private_seed: bytes) -> bytes:
@@ -256,7 +343,7 @@ def _build_footer(
     streams SHA-256 over the signed region in 4 KB blocks (no full-
     image heap alloc) and then ed25519-verifies the 64-byte signature
     against that digest. signedRegionLen here equals
-    len(signed_region) = imageLen-96.
+    len(signed_region) = imageLen-96, which includes the DSIG block.
     """
     assert len(channel) == LSIG_CHANNEL_LEN
     signed_region_len = len(signed_region)
@@ -301,31 +388,37 @@ def sign(input_bin: Path, output_bin: Path, env=None) -> None:
     raw = input_bin.read_bytes()
     fw_version, fw_human = _parse_firmware_version()
     channel = _resolve_channel(env)
+    kind = _resolve_kind(env)
 
-    footer = _build_footer(raw, channel, fw_version, private_seed)
-    signed = raw + footer
+    descriptor = build_descriptor(
+        kind, channel, fw_version, len(raw), hashlib.sha256(raw).digest()
+    )
+    signed_region = raw + DSIG_MAGIC + _sign_bytes(descriptor, private_seed)
+    assert len(signed_region) == len(raw) + DSIG_LEN
+    footer = _build_footer(signed_region, channel, fw_version, private_seed)
+    signed = signed_region + footer
 
     output_bin.write_bytes(signed)
 
-    # Also overwrite the input firmware.bin with the LSIG-tailed bytes
-    # so PIO's standard upload (which flashes firmware.bin) plants the
-    # signed image on the lamp's running partition. Without this the
-    # first-flashed lamp can't act as a gossip-OTA distributor: its
-    # FirmwareDistributor scans backward for the LSIG magic to discover
-    # the image length, and an unsigned firmware.bin has nothing for
-    # it to find. The ESP IDF bootloader ignores the 96 trailing bytes
-    # (it only reads segment headers from offset 0 onward), so the
-    # tail is functionally invisible to boot.
+    # Also overwrite the input firmware.bin with the signed bytes so PIO's
+    # standard upload (which flashes firmware.bin) plants the signed image on
+    # the lamp's running partition. Without this the first-flashed lamp can't
+    # act as a gossip-OTA distributor: its FirmwareDistributor scans the
+    # partition for the LSIG footer to discover the image length, and an
+    # unsigned firmware.bin has nothing for it to find. The ESP IDF bootloader
+    # ignores the 164 trailing bytes (it only reads segment headers from
+    # offset 0 onward), so the tail is invisible to boot.
     input_bin.write_bytes(signed)
 
-    sha = hashlib.sha256(raw).hexdigest()[:16]
+    sha = hashlib.sha256(signed_region).hexdigest()[:16]
     channel_str = channel.rstrip(b"\x00").decode("ascii", errors="replace")
     print(
         f"[sign] {output_bin.name} written: "
         f'channel="{channel_str}" version={fw_human} '
-        f"(0x{fw_version:08x}) signedLen={len(raw)} totalLen={len(signed)}"
+        f"(0x{fw_version:08x}) kind={kind} firmwareLen={len(raw)} "
+        f"signedLen={len(signed_region)} totalLen={len(signed)}"
     )
-    print(f"[sign]   firmware.bin also overwritten with LSIG-tailed bytes")
+    print(f"[sign]   firmware.bin also overwritten with the signed bytes")
     print(f"[sign]   sha256(signed_region)={sha}...")
 
 

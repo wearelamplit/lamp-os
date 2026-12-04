@@ -94,6 +94,23 @@ def _build_fw_lsig(digest: bytes, fw_version: int, private_seed: bytes) -> bytes
     return blob
 
 
+def fs_descriptor(manifest_digest: bytes, fw_version: int) -> bytes:
+    """The kind-2 descriptor for an FS image. The channel is the suffix alone,
+    so spiffs.bin stays byte-identical across lamp variants; the length is 0
+    and the build id binds the image to the commit that built it."""
+    channel = sign_firmware._channel_base().encode("ascii")
+    if len(channel) > sign_firmware.LSIG_CHANNEL_LEN:
+        print(f"[sign-fs] FATAL: channel {channel!r} exceeds 16 bytes.", file=sys.stderr)
+        sys.exit(1)
+    return sign_firmware.build_descriptor(
+        sign_firmware.KIND_FS,
+        channel.ljust(sign_firmware.LSIG_CHANNEL_LEN, b"\x00"),
+        fw_version,
+        0,
+        manifest_digest,
+        sign_firmware.build_id(sign_firmware.REPO_ROOT),
+    )
+
 def sign_fs(data_dir: Path) -> None:
     sig_path = data_dir / FS_SIG_NAME
     if sign_firmware._channel_is_dev():
