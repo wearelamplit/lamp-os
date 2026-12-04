@@ -138,15 +138,15 @@ void main() {
     final saved = shades(12);
     await openSheet(tester, palette: saved);
     expect(addColor(), findsNothing);
-    final last = inSheet(find.byKey(const ValueKey('color-stop-11')));
+    final row = inSheet(find.byKey(const ValueKey('color-stop-9')));
     await tester.scrollUntilVisible(
-      last,
+      inSheet(find.byKey(const ValueKey('color-stop-11'))),
       100,
       scrollable: inSheet(find.byType(Scrollable)).first,
     );
 
     await tester.tap(
-        find.descendant(of: last, matching: find.byTooltip('Remove stop')));
+        find.descendant(of: row, matching: find.byTooltip('Remove stop')));
     await tester.pumpAndSettle();
     expect(addColor(), findsNothing);
 
@@ -154,14 +154,15 @@ void main() {
     await settle(tester);
     final op = jsonDecode(utf8.decode(ble.paletteWrites.single))
         as Map<String, dynamic>;
+    final left = [...saved]..removeAt(9);
     expect(op['colors'], [
-      for (final c in saved.take(11)) [c.r, c.g, c.b],
+      for (final c in left) [c.r, c.g, c.b],
     ]);
 
     await tester.runAsync(() async {
       ble.notifyStatus(echoOfLastPaletteSave(ble, _lampId));
     });
     await settle(tester);
-    expect(n.savedManualPalette, saved.take(11));
+    expect(n.savedManualPalette, left);
   });
 }
