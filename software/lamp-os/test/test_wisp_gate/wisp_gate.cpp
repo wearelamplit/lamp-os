@@ -397,16 +397,21 @@ void test_gate_parses_the_body_without_the_tag() {
   }
 }
 
-// Every allocation the native build makes, new and malloc alike. ASan
-// routes them all through its allocator, which calls this hook.
+// Every allocation the native build makes while counting is on, new and
+// malloc alike. ASan routes them all through its allocator, which calls this
+// hook; an installed hook stays for the rest of the run.
 size_t g_heapAllocs = 0;
-extern "C" void countHeapAlloc(const volatile void*, size_t) { ++g_heapAllocs; }
+bool g_countHeap = false;
+extern "C" void countHeapAlloc(const volatile void*, size_t) {
+  if (g_countHeap) ++g_heapAllocs;
+}
 extern "C" void ignoreHeapFree(const volatile void*) {}
 
 // admit runs on the receive task, where nothing may allocate: no verdict,
 // tag check, dedup or ignored line takes memory, keyed or keyless.
 void test_admit_allocates_nothing() {
   __sanitizer_install_malloc_and_free_hooks(countHeapAlloc, ignoreHeapFree);
+  g_countHeap = true;
   {
     void* probe = std::malloc(4);
     std::free(probe);
@@ -444,7 +449,7 @@ void test_admit_allocates_nothing() {
     g.recordSentControlOp(kLamp, 9, now);
     TEST_ASSERT_EQUAL_size_t(before, g_heapAllocs);
   }
-  __sanitizer_install_malloc_and_free_hooks(nullptr, nullptr);
+  g_countHeap = false;
 }
 
 int main(int, char**) {
