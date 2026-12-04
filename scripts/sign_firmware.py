@@ -256,8 +256,7 @@ def _resolve_kind(env=None) -> int:
 
 
 def build_id(repo_root: Path) -> bytes:
-    """First 8 bytes of the HEAD commit SHA: the build id FS descriptors carry
-    and inject_version.py compiles in as LAMP_FW_BUILD_ID."""
+    """First 8 bytes of the HEAD commit SHA: the build id FS descriptors carry."""
     r = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
         capture_output=True, text=True,

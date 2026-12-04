@@ -120,8 +120,7 @@ neither. Cross-channel migration only via USB re-flash.
   injects the `LAMP_FW_*` build defines for lamp + wisp; `sign_firmware.py`
   reads the same `VERSION` file to stamp both signatures.
 - Build id: `build_id()` is the first 8 bytes of the HEAD commit SHA.
-  `inject_version.py` compiles it in as `LAMP_FW_BUILD_ID` (`0x<16 hex>ULL`)
-  and `sign_fs.fs_descriptor()` builds the kind-2 FS descriptor with it: the
+  `sign_fs.fs_descriptor()` builds the kind-2 FS descriptor with it: the
   channel suffix alone (`beta`, `stable`), length 0, the manifest digest. The
   FS image itself still carries only `fw.lsig`.
 - Re-signs on every post-build.

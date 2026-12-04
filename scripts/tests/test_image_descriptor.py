@@ -311,39 +311,6 @@ class BuildId(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 sign_firmware.build_id(Path(d))
 
-    def test_inject_version_defines_the_same_build_id(self):
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            sha = self.commit(d)
-            (d / "VERSION").write_text("1.2.3\n")
-            (d / "scripts").mkdir()
-            shutil.copy(ROOT / "scripts/sign_firmware.py", d / "scripts")
-            project = d / "software/lamp-os"
-            project.mkdir(parents=True)
-
-            class Env:
-                defines = []
-
-                def subst(self, s):
-                    assert s == "$PROJECT_DIR"
-                    return str(project)
-
-                def Append(self, CPPDEFINES):
-                    self.defines.extend(CPPDEFINES)
-
-            env = Env()
-            src = (ROOT / "scripts/inject_version.py").read_text()
-            saved, saved_path = sys.modules.pop("sign_firmware"), list(sys.path)
-            try:
-                with mock.patch("sys.stdout"):
-                    exec(compile(src, "inject_version.py", "exec"),
-                         {"Import": lambda name: None, "env": env, "__name__": "inject_version"})
-            finally:
-                sys.path[:] = saved_path
-                sys.modules["sign_firmware"] = saved
-            self.assertIn(("LAMP_FW_BUILD_ID", f"0x{sha[:16]}ULL"), env.defines)
-            self.assertIn(("LAMP_FW_PATCH", 3), env.defines)
-
 
 if __name__ == "__main__":
     unittest.main()
