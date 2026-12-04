@@ -26,9 +26,9 @@ software/lamp-os/src/components/firmware/firmware_signature.hpp):
   32      64    ed25519 signature over SHA256(image[0..signedRegionLen))
 
 The LSIG signature covers firmware.bin || DSIG, so a lamp that knows only the
-LSIG footer verifies the image as it always has and never reads the DSIG.
-Signing the 32-byte digest instead of the region lets the lamp verify in a
-4 KB streaming buffer rather than holding the 1.4 MB image on its heap.
+LSIG footer verifies the whole image and never reads the DSIG. The signed
+message is the 32-byte digest, so the lamp verifies in a 4 KB streaming buffer
+and never holds the 1.4 MB image on its heap.
 
 Also runs standalone (no PIO env) for ad-hoc signing during testing:
   python3 scripts/sign_firmware.py path/to/firmware.bin

@@ -329,7 +329,9 @@ sources; the other variant is never built. Each also declares
 line) is canonical for both lamp and wisp. `inject_version.py` (a PIO pre-build
 hook wired in both components' `platformio.ini`) parses it and injects
 `-D LAMP_FW_MAJOR/MINOR/PATCH`; `FIRMWARE_VERSION` / `FIRMWARE_VERSION_STR` are
-derived from those macros. Bumping a release is a one-file edit (plus the
+derived from those macros. It also injects `-D LAMP_FW_BUILD_ID`, the first 8
+bytes of the HEAD commit SHA (`sign_firmware.build_id()`), so every build needs
+a git checkout with a commit. Bumping a release is a one-file edit (plus the
 changelog, per [`CLAUDE.md`](../../CLAUDE.md)).
 
 ## File index

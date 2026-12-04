@@ -37,10 +37,10 @@ Changed; the commits hold the detail.
   file the check does not cover now fails the check.
 
 ### Changed
-- **Signed lamp and wisp firmware carries a second signature** over what the
-  image is (lamp or wisp firmware, its channel, version and length), in a
-  68-byte block ahead of the existing signature footer. Lamps of every version
-  check, install and pass on these images as before.
+- **Signed lamp and wisp firmware carries a second signature** over the
+  image's kind, channel, version and length, in a 68-byte block ahead of the
+  existing signature footer. Wisp images carry the lamp-firmware kind.
+  Lamps of every version check, install and pass on these images as before.
 
 ## 1.3.9
 

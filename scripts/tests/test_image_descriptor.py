@@ -127,7 +127,8 @@ class GoldenVector(unittest.TestCase):
         args = (1, v["channel"].encode().ljust(16, b"\0"), v["version"], v["length"],
                 bytes.fromhex(v["digest"]))
         sign_firmware.build_descriptor(*args)
-        for bad in ((4,) + args[1:], (1, b"short") + args[2:], args[:4] + (b"\0" * 31,)):
+        for bad in ((4,) + args[1:], (1, b"short") + args[2:], args[:4] + (b"\0" * 31,),
+                    args + (b"\0" * 7,)):
             with self.assertRaises(ValueError):
                 sign_firmware.build_descriptor(*bad)
 
@@ -147,6 +148,11 @@ class SignerFields(unittest.TestCase):
         s = Signed(version="1.2.4")
         self.assertDsigCovers(s, splice(golden(1), 36, struct.pack("<I", 0x010204)))
         self.assertFalse(VERIFY(PUB, s.dsig[4:], golden(1)))
+
+    def test_the_channel_env_is_stripped_like_the_compiled_channel(self):
+        s = Signed(channel=" beta\n")
+        self.assertDsigCovers(s, golden(1))
+        self.assertEqual(s.lsig[4:20], b"standard-beta\0\0\0")
 
     def test_a_new_channel_changes_the_signed_descriptor(self):
         s = Signed(channel="stable")
@@ -221,9 +227,11 @@ class BothVerifiers(unittest.TestCase):
 
 
 class CurrentLampVerifier(unittest.TestCase):
-    """Inert on current lamps: the lamp's own C++ verifySignedFirmware,
-    discoverSignedImageLength and the distributor self-check accept the image.
-    The recorded ed25519 calls are verified here against the test key."""
+    """Inert on current lamps: the lamp's own C++ verifySignedFirmware and
+    discoverSignedImageLength accept the image, and the recorded ed25519 calls
+    verify here against the test key. Gap: FirmwareDistributor::begin and
+    computeShaPrefixOnce are device-only, so the harness repeats their self-check
+    steps; bench B1 covers the shipped code ([fwdist] online, sha256 prefix)."""
 
     @classmethod
     def setUpClass(cls):
