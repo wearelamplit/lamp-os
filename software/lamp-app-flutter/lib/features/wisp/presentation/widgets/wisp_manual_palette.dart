@@ -11,7 +11,6 @@ import '../../../control/presentation/widgets/color_blocks_bar.dart';
 import '../../../control/presentation/widgets/color_stops_sheet.dart';
 import '../../application/manual_palette_draft.dart';
 import '../../application/wisp_notifier.dart';
-import '../../data/wisp_repository.dart';
 
 class ManualPaletteEditor extends ConsumerWidget {
   const ManualPaletteEditor({super.key, required this.lampId});
@@ -87,7 +86,7 @@ class _ManualPaletteSheet extends ConsumerWidget {
       initial: initial,
       title: 'Manual palette',
       description: 'The wisp paints from these colors.',
-      max: WispRepository.kManualPaletteMaxColors,
+      max: WispNotifier.kManualPaletteAddMax,
       allowEmpty: true,
       reorderable: false,
       saveUnavailable:

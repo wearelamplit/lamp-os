@@ -1514,12 +1514,16 @@ class WispNotifier extends _$WispNotifier {
     _setDraft(capped);
   }
 
+  /// The most colours the app adds to a Manual palette, below the wisp's
+  /// [WispRepository.kManualPaletteMaxColors]. A palette the wisp already
+  /// holds above it stays whole; the editor stops adding at it.
+  static const int kManualPaletteAddMax = 8;
+
   /// Append a swatch to the draft. Ignored once the draft holds
-  /// [WispRepository.kManualPaletteMaxColors], so the UI's `+` button can be
-  /// permissive.
+  /// [kManualPaletteAddMax].
   void appendManualPaletteColor(LampColor color) {
     final draft = _draft;
-    if (draft.length >= WispRepository.kManualPaletteMaxColors) return;
+    if (draft.length >= kManualPaletteAddMax) return;
     _setDraft([...draft, color]);
   }
 

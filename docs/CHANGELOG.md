@@ -36,6 +36,11 @@ Changed; the commits hold the detail.
   a reboot. Before, the lamp served whatever was written. An image holding a
   file the check does not cover now fails the check.
 
+### Changed
+- **The app adds up to 8 colours to a wisp's Manual palette**, down from 16.
+  A wisp already holding more keeps them, and the app shows and saves them
+  all; it only stops adding past 8. The wisp still holds 16.
+
 ## 1.3.9
 
 ### Fixed
