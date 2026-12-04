@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include <lampos/clock.hpp>
+#include <lampos/command_auth.hpp>
 
 #include "paint/drift.hpp"
 #include "status/status_ring.hpp"
@@ -42,6 +43,16 @@ void WispRoster::setSelfMac(const uint8_t mac[6]) {
   std::memcpy(selfMac_, mac, 6);
   selfMacSet_ = true;
   xSemaphoreGive(asHandle(mutex_));
+}
+
+void WispRoster::recordPeerClaimFrame(const uint8_t* data, size_t len,
+                                      uint32_t nowMs) {
+  const lamp_protocol::command_auth::TaggedFrame tagged =
+      lamp_protocol::command_auth::checkTaggedFrame(data, len);
+  if (!tagged.verified) return;
+  lamp_protocol::ParsedWispClaim wc;
+  if (!lamp_protocol::parseWispClaim(data, tagged.bodyLen, wc)) return;
+  recordPeerClaim(wc.sourceMac, wc.entries, wc.count, nowMs);
 }
 
 void WispRoster::recordPeerClaim(const uint8_t peerWispMac[6],

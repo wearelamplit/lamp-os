@@ -24,6 +24,8 @@
 //     record when they fit, else a partial frame that takes turns.
 //   - Every STATE ends in a command-key tag over all bytes before it, after
 //     the TLV count byte, within one v2 frame; no room for the tag, no frame.
+//   - A keyed wisp records a peer CLAIM only when its tag verifies; a keyless
+//     wisp records any CLAIM that parses.
 
 #include <unity.h>
 
@@ -1330,6 +1332,101 @@ void test_state_frame_tagged_at_the_cap_fits(void) {
   }
 }
 
+// --- Peer CLAIM frames: a keyed wisp records only a verified claim ---
+
+namespace {
+
+const uint8_t kOtherCommandKey[32] = {
+    0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a,
+    0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a,
+    0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a};
+
+enum class ClaimTag { None, Valid, Zero, OtherKey };
+
+// kPeerLowMac's CLAIM of kLampX at -40 dB, tagged per `tag`. Leaves the module
+// holding kCommandKey when it was keyed on entry, keyless otherwise.
+size_t peerClaimFrame(uint8_t* buf, size_t cap, ClaimTag tag) {
+  uint8_t entry[7];
+  packEntry(entry, kLampX, -40);
+  const size_t body =
+      lamp_protocol::buildWispClaim(buf, cap, 31, kPeerLowMac, entry, 1);
+  TEST_ASSERT_TRUE(body > 0);
+  const bool keyed = ca::enabled();
+  size_t len = body;
+  if (tag == ClaimTag::Valid) {
+    ca::loadKeyForTest(kCommandKey);
+    len = ca::appendTag(buf, body, cap);
+  } else if (tag == ClaimTag::OtherKey) {
+    ca::loadKeyForTest(kOtherCommandKey);
+    len = ca::appendTag(buf, body, cap);
+  } else if (tag == ClaimTag::Zero) {
+    std::memset(buf + body, 0, lamp_protocol::AUTH_TAG_SIZE);
+    len = body + lamp_protocol::AUTH_TAG_SIZE;
+  }
+  if (keyed) ca::loadKeyForTest(kCommandKey); else ca::clearKeyForTest();
+  TEST_ASSERT_TRUE(len > 0);
+  return len;
+}
+
+// A recorded claim hands kLampX (heard here at -60) to the closer peer.
+bool peerClaimTookX(wisp::WispRoster& r) {
+  auto lamp = obs(kLampX, -60);
+  r.recomputeClaims(&lamp, 1, /*nowMs=*/1000);
+  return r.peerCount() == 1 && !r.claims(kLampX);
+}
+
+}  // namespace
+
+void test_keyed_wisp_ignores_unverified_peer_claim(void) {
+  ca::loadKeyForTest(kCommandKey);
+  for (ClaimTag tag : {ClaimTag::None, ClaimTag::Zero, ClaimTag::OtherKey}) {
+    wisp::WispRoster r;
+    r.setSelfMac(kSelfMac);
+    uint8_t buf[64];
+    r.recordPeerClaimFrame(buf, peerClaimFrame(buf, sizeof(buf), tag), 1000);
+    TEST_ASSERT_EQUAL_size_t(0, r.peerCount());
+    auto lamp = obs(kLampX, -60);
+    r.recomputeClaims(&lamp, 1, /*nowMs=*/1000);
+    TEST_ASSERT_TRUE(r.claims(kLampX));
+  }
+}
+
+void test_keyed_wisp_records_verified_peer_claim(void) {
+  ca::loadKeyForTest(kCommandKey);
+  wisp::WispRoster r;
+  r.setSelfMac(kSelfMac);
+  uint8_t buf[64];
+  r.recordPeerClaimFrame(buf, peerClaimFrame(buf, sizeof(buf), ClaimTag::Valid),
+                         1000);
+  TEST_ASSERT_TRUE(peerClaimTookX(r));
+}
+
+void test_keyless_wisp_records_any_peer_claim(void) {
+  for (ClaimTag tag : {ClaimTag::None, ClaimTag::Valid, ClaimTag::Zero}) {
+    wisp::WispRoster r;
+    r.setSelfMac(kSelfMac);
+    uint8_t buf[64];
+    r.recordPeerClaimFrame(buf, peerClaimFrame(buf, sizeof(buf), tag), 1000);
+    TEST_ASSERT_TRUE(peerClaimTookX(r));
+  }
+}
+
+// Too short for a header and a tag: a keyed wisp records nothing and reads
+// no byte before the frame.
+void test_short_peer_claim_frame_records_nothing(void) {
+  ca::loadKeyForTest(kCommandKey);
+  uint8_t buf[64];
+  peerClaimFrame(buf, sizeof(buf), ClaimTag::None);
+  buf[12] = 0;  // count 0: a 13-byte CLAIM parses
+  for (size_t len = lamp_protocol::HEADER_SIZE;
+       len < lamp_protocol::HEADER_SIZE + lamp_protocol::AUTH_TAG_SIZE; ++len) {
+    wisp::WispRoster r;
+    r.setSelfMac(kSelfMac);
+    r.recordPeerClaimFrame(buf, len, 1000);
+    TEST_ASSERT_EQUAL_size_t(0, r.peerCount());
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_single_wisp_claims_everything);
@@ -1385,5 +1482,9 @@ int main(int, char**) {
   RUN_TEST(test_state_frame_keyless_tag_is_zero);
   RUN_TEST(test_state_frame_without_tag_room_drops);
   RUN_TEST(test_state_frame_tagged_at_the_cap_fits);
+  RUN_TEST(test_keyed_wisp_ignores_unverified_peer_claim);
+  RUN_TEST(test_keyed_wisp_records_verified_peer_claim);
+  RUN_TEST(test_keyless_wisp_records_any_peer_claim);
+  RUN_TEST(test_short_peer_claim_frame_records_nothing);
   return UNITY_END();
 }
