@@ -182,8 +182,9 @@ class Kinds(unittest.TestCase):
         self.assertTrue(VERIFY(PUB, s.dsig[4:], expected))
 
     def test_no_option_and_the_lamp_option_sign_kind_1(self):
-        for env in (FakeEnv(custom_lamp_variant="standard"),
-                    FakeEnv(custom_lamp_variant="standard", custom_image_kind="lamp")):
+        variant = IMAGE["lamp_variant"]
+        for env in (FakeEnv(custom_lamp_variant=variant),
+                    FakeEnv(custom_lamp_variant=variant, custom_image_kind="lamp")):
             self.assertTrue(VERIFY(PUB, Signed(env=env).dsig[4:], golden(1)))
 
     def test_the_cli_signs_kind_1(self):
