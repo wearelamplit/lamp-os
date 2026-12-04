@@ -56,7 +56,7 @@ Four behavioral tiers, each with its own crypto posture, reach, and lifetime:
 |---|---|---|---|---|
 | **Presence** | Broadcast (lamp: 30s, wisp: 2s) | Plaintext | None, pure state report | `MSG_HELLO`, `MSG_WISP_HELLO` |
 | **Wisp control** | Unicast (lamp → wisp) or broadcast (wisp → lamps) | Sealed wispOp OR plaintext JSON | Wisp-side NVS; lamps only cache what the wisp reports | `MSG_CONTROL_OP` |
-| **Transient overrides** | Unicast (broadcast for restore) | Plaintext | RAM-only; watchdog-released after 60s | `MSG_OVERRIDE_BRIGHTNESS/RESTORE_BRIGHTNESS` (space-dim). Wisp paint no longer rides `MSG_OVERRIDE_COLORS/RESTORE_COLORS`; it's declared in `MSG_WISP_STATE`. |
+| **Transient overrides** | Unicast | 8-byte command-key tag from a wisp (`command_auth`) | RAM-only; watchdog-released after 60s | `MSG_OVERRIDE_BRIGHTNESS` (space-dim). Lamps ignore `MSG_OVERRIDE_COLORS`, `MSG_RESTORE_COLORS` and `MSG_RESTORE_BRIGHTNESS`: no firmware sends them. Wisp paint is declared in `MSG_WISP_STATE`. |
 | **Expression announce / directed** | No relay: EVENT nearby-broadcast, COMMAND targeted (addressedToUs filter on recv) | 8-byte HMAC-SHA256 shared-key tag (`command_auth`) | RAM-only; observer-delivered / applied | `MSG_EVENT`, `MSG_COMMAND` |
 
 **Relay policy:**
@@ -64,22 +64,22 @@ Four behavioral tiers, each with its own crypto posture, reach, and lifetime:
 | msgType | Reach | Relay? | Storm bound |
 |---|---|---|---|
 | `MSG_HELLO` (0x01) | broadcast | yes, gossip-rebroadcast, counter-suppressed (see below) | `helloDedup_` 64-slot ring per (sourceMac, seq), which a lamp's own HELLO echoed back by a relayer never enters (`admitHello`) + `HelloRelaySuppressor` 16-slot pending table |
-| `MSG_CONTROL_OP` (0x03) | unicast or broadcast | yes, whatever the target, staggered (see below) | `controlOpDedup_` 64-slot ring + `controlRelay_` 2-slot stagger table |
-| `MSG_WISP_HELLO` (0x20) | broadcast | one hop, relayed only when heard direct from the wisp, staggered | `wispHelloDedup_` 32-slot ring + `wispRelay_` 4-slot stagger table |
-| `MSG_WISP_CLAIM` (0x25) | broadcast | **no**, direct radio range only | `wispClaimDedup_` 16-slot ring |
-| `MSG_WISP_PALETTE` (0x26) | broadcast | one hop, relayed only when heard direct from the wisp, staggered | `wispPaletteDedup_` 32-slot ring + `wispRelay_` (shared with WISP_HELLO) |
+| `MSG_CONTROL_OP` (0x03) | unicast or broadcast | yes, whatever the target, staggered (see below) | `WispGate` 64-slot ring + `controlRelay_` 2-slot stagger table |
+| `MSG_WISP_HELLO` (0x20) | broadcast | one hop, relayed only when heard direct from the wisp, staggered | `WispGate` 32-slot ring + `wispRelay_` 4-slot stagger table |
+| `MSG_WISP_CLAIM` (0x25) | broadcast | **no**, direct radio range only | `WispGate` 16-slot ring |
+| `MSG_WISP_PALETTE` (0x26) | broadcast | one hop, relayed only when heard direct from the wisp, staggered | `WispGate` 32-slot ring + `wispRelay_` (shared with WISP_HELLO) |
 | `MSG_WISP_PAINT` (0x27) | broadcast | **no**, ignored on receive | n/a — **retired**, wisp no longer emits it; STATE carries per-lamp colors |
-| `MSG_WISP_STATE` (0x28) | broadcast | **no**, direct radio range only | `wispStateDedup_` 16-slot ring — sole wisp paint render path |
-| `MSG_OVERRIDE_COLORS` (0x21) | unicast | **no**, single-hop, addressedToUs filter | n/a (no relay) — **retired** as the wisp paint path; parser kept, no sender |
-| `MSG_RESTORE_COLORS` (0x22) | unicast or broadcast | **no**, single-hop | n/a — **retired**, STATE-absence eases a lamp home |
-| `MSG_OVERRIDE_BRIGHTNESS` (0x23) | unicast | **no**, single-hop | n/a |
-| `MSG_RESTORE_BRIGHTNESS` (0x24) | unicast or broadcast | **no**, single-hop | n/a |
+| `MSG_WISP_STATE` (0x28) | broadcast | **no**, direct radio range only | `WispGate` 16-slot ring — sole wisp paint render path |
+| `MSG_OVERRIDE_COLORS` (0x21) | unicast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler |
+| `MSG_RESTORE_COLORS` (0x22) | unicast or broadcast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler; STATE-absence eases a lamp home |
+| `MSG_OVERRIDE_BRIGHTNESS` (0x23) | unicast | **no**, single-hop | `WispGate` 16-slot ring |
+| `MSG_RESTORE_BRIGHTNESS` (0x24) | unicast or broadcast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler; the 60 s watchdog restores |
 | `MSG_EVENT` (0x30) | broadcast | **no**, single-hop nearby-only | `eventDedup_` 32-slot ring |
 | `MSG_COMMAND` (0x31) | broadcast (physical); addressedToUs filter on recv | **no** | `commandDedup_` 64-slot ring |
 | `MSG_COLOR_QUERY` (0x32) | broadcast (physical); addressedToUs filter on recv | **no** | n/a (single-hop) |
 | `MSG_COLOR_INFO` (0x33) | broadcast (physical); addressedToUs filter on recv | **no** | n/a (single-hop) |
 
-Relay rule: every lamp that successfully parses + dedup-records a relayable frame AND is not the originator (self-MAC drop) rebroadcasts the frame verbatim, at most once (a staggered copy can be dropped late, below), whatever application-level filtering then does with it. `MSG_CONTROL_OP` relays whatever its target. Local apply never waits on the relay.
+Relay rule: every lamp that successfully parses + dedup-records a relayable frame AND is not the originator (self-MAC drop) rebroadcasts the frame verbatim, at most once (a staggered copy can be dropped late, below), whatever application-level filtering then does with it. For the wisp's frames, a keyed lamp relays whatever the command-key verdict, and a verified and an unverified copy of one frame each relay once (see command_auth below). `MSG_CONTROL_OP` relays whatever its target. Local apply never waits on the relay.
 
 Every relay that fits its table waits a per-lamp delay first, from one function, `relayDelayMs` (`components/network/mesh/relay_delay.hpp`): a hash of the relayer's own MAC and the frame's `(sourceMac, msgType, seq)`, mapped into the type's window. Lamps that heard the same frame therefore rebroadcast it at different moments, and the offset between any two lamps changes from frame to frame, so no pair collides on every frame (a per-frame delay plus a fixed per-lamp phase would lock each pair's offset).
 
@@ -87,7 +87,7 @@ The wisp's frames (`MSG_CONTROL_OP`, `MSG_WISP_HELLO`, `MSG_WISP_PALETTE`) relay
 
 `MSG_HELLO` relay is **counter-suppressed** (receive-side only, no wire change). A first-seen HELLO is not relayed immediately; `HelloRelaySuppressor` enqueues it in a 16-slot pending table keyed on `(sourceMac, seq)` with a fire delay over `kHelloRelayJitterMinMs`..`kHelloRelayJitterMaxMs` (50 to 200 ms) from `relayDelayMs`, so it differs between neighbours and lets first-ring relayers hear each other's copies before firing. Every duplicate `(sourceMac, seq)` heard before the delay elapses — the frames that `helloDedup_` would otherwise silently drop — increments that entry's `dupCount`; each duplicate is one neighbor that already relayed the beacon. At fire time (`MeshLink::tick`) an entry with `dupCount >= kHelloSuppressThreshold` (3) is dropped, since the mesh already covered it; otherwise the stored frame is relayed verbatim, refused like any send when no TX credit is free. This pulls total HELLO airtime down from ~N²/interval (every node relaying every beacon) toward the coverage the mesh actually needs, without RSSI gating. Table overflow **fails open** (relay immediately) so a full table never suppresses a relay. A suppressing node simply transmits less; old-firmware peers that relay unconditionally still interoperate, and the relayed bytes are byte-identical to what arrived. Under `LAMP_DEBUG` each lamp prints a 30 s `[hellosupp] win=30s suppressed=N relayed=M rate=XX%` line (piggybacked on the `[meshmix]` window) so the kill rate is directly observable on the bench. `MSG_WISP_HELLO` and `MSG_WISP_PALETTE` relay one hop: a lamp rebroadcasts them only when the frame transmitter equals the originator wisp (heard direct), so a relayed copy (`srcMac != sourceMac`) is not re-relayed. This carries wisp presence/palette to lamps one hop past the wisp's own radio range so the app's wisp view converges across paired lamps despite coex-dropped broadcasts, while bounding propagation to exactly one hop. Remaining wisp traffic (`CLAIM`, `STATE`, `OVERRIDE_BRIGHTNESS`) stays direct-only. Per-message-type `DedupRing` instances (separate per msgType, each sized to its traffic — 64 slots for relay-heavy types, fewer for single-hop / low-rate ones) bound the storm to ≤ N relays per cascade in an N-lamp mesh.
 
-`OVERRIDE_BRIGHTNESS` / `RESTORE_BRIGHTNESS` deliberately stay single-hop. They're unicast by design (`esp_now_send(targetMac, ...)` with 802.11 driver-level retries; per-link reliability is already strong). Gossip-relay would amplify airtime without obvious benefit because non-addressed receivers drop after the relay step anyway.
+`OVERRIDE_BRIGHTNESS` deliberately stays single-hop. They're unicast by design (`esp_now_send(targetMac, ...)` with 802.11 driver-level retries; per-link reliability is already strong). Gossip-relay would amplify airtime without obvious benefit because non-addressed receivers drop after the relay step anyway.
 
 ## ESP-NOW message catalog
 
@@ -171,7 +171,7 @@ header(6) + sourceMac(6) + count(1) + entries[count*7] + tag(8)
 header(6) + sourceMac(6) + count(1) + rgb[count*3] + w[count] + tag(8)
 = 21..221 bytes  (count ≤ kMaxWispPaletteColors = 50)
 ```
-- **Sender**: wisp(s) only. Lamps cache on receipt (dedup ring `wispPaletteDedup_`) and re-relay one hop only when heard direct; they never originate.
+- **Sender**: wisp(s) only. Lamps cache on receipt (deduped in `WispGate`) and re-relay one hop only when heard direct; they never originate.
 - **Cadence**: piggybacked on the existing 30 s `emitStatus()` tick, emitted right after `MSG_CONTROL_OP wispStatus` in the same broadcast pass. Also fired on `triggerOnChange()` after a `setManualPalette` wispOp, so app edits propagate within ~2 s.
 - **Encoding**: a packed R, G, B block followed by a per-color W plane. The plane is a length-gated trailer: `parseWispPalette` accepts frames longer than `count*3` (it always has), so parsers that read only the RGB block skip it, and frames without it parse with `w == nullptr` (W reads as 0). W is **warm white** — the lamp grid's dedicated warm emitter, "amber" in ArtNet fixture terms. RGB-only surfaces (the wisp's WS2812 ring, the app's gradient bar) fold W back into RGB with the shared warm-bias math.
 - **Manual only**: the frame carries the stored manual palette in every source mode, at most 16 colors from a wisp that caps it (see `setManualPalette`). An OSC palette is never broadcast here, so in Osc mode the app has no copy of the live palette beyond `paletteIdPrefix`.
@@ -359,9 +359,9 @@ When a password is set, the wisp rejects plaintext (both `0x01`-prefixed and bar
 
 ### Tier 3: Transient overrides
 
-All four override/restore messages share the same prefix through `sourceKind` (bytes 0..19). `fadeDurationMs` follows at offset 20: **4 LE bytes** for `MSG_OVERRIDE_COLORS`, **2 LE bytes** for the other three. Only the tail after the fade differs.
+All four override/restore messages share the same prefix through `sourceKind` (bytes 0..19). A lamp handles only `MSG_OVERRIDE_BRIGHTNESS`; the other three have no sender and no lamp handler, and their layouts stay here as the wire record. `fadeDurationMs` follows at offset 20: **4 LE bytes** for `MSG_OVERRIDE_COLORS`, **2 LE bytes** for the other three. Only the tail after the fade differs.
 
-**`MSG_OVERRIDE_COLORS` (0x21)**, **retired** as the wisp paint path (wisp paint is now declared in `MSG_WISP_STATE`); no live sender. Format + parser kept for backward-compat. Push transient colors onto a renderable surface.
+**`MSG_OVERRIDE_COLORS` (0x21)**, **retired** as the wisp paint path (wisp paint is now declared in `MSG_WISP_STATE`); no sender, and lamps ignore it. Push transient colors onto a renderable surface.
 ```
 header(6) + sourceMac(6) + targetMac(6) +
 surface(1) + sourceKind(1) + fadeDurationMs(4 LE) +
@@ -396,7 +396,7 @@ continuously. A lamp that doesn't, and one whose record misses a partial frame
 with no fade running, eases to each frame's colors with its own short ease, so
 the fade reaches it in steps of one STATE frame (2 s).
 
-**`MSG_RESTORE_COLORS` (0x22)**, **retired** (STATE-absence eases a lamp home). Drop colors override, restore baseline.
+**`MSG_RESTORE_COLORS` (0x22)**, **retired** (STATE-absence eases a lamp home); no sender, and lamps ignore it. Drop colors override, restore baseline.
 ```
 header(6) + sourceMac(6) + targetMac(6) +
 surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
@@ -421,9 +421,9 @@ surface is Base/Shade/BaseAndShade (0x01/0x02/0x03); any other value,
 
 `brightness` is a relative factor: output = min(baseline, max(baseline × factor / 100, 20)), where baseline is the lamp's own current effective brightness. It scales, never raises: a lamp already below 20% is left as-is. The floor is a 20% output clamp enforced lamp-side at apply, so a forged factor=0 frame still lands at 20% output — nothing blacks out a space.
 
-Source-gate: a lamp accepts a brightness override only from the wisp that currently claims it (fresh `MSG_WISP_CLAIM` in the display slot). The wisp broadcasts claims every other 2 s presence tick (~4 s) in every source mode incl Off, so the gate holds even when the wisp paints no colors. A rogue broadcaster cannot dim your lamps. The wisp re-asserts brightness by walking its claimed lamps with unicast `MSG_OVERRIDE_BRIGHTNESS` on a cadence under the 60 s override watchdog, plus an immediate walk when the operator moves the slider.
+Source-gate: a lamp accepts a brightness override only from the wisp that currently claims it (fresh `MSG_WISP_CLAIM` in the display slot). The wisp broadcasts claims every other 2 s presence tick (~4 s) in every source mode incl Off, so the gate holds even when the wisp paints no colors. On a keyed lamp both the CLAIM and the dim must carry a valid command-key tag, so firmware built without the key cannot dim it; a keyless lamp takes any sender's word. The wisp re-asserts brightness by walking its claimed lamps with unicast `MSG_OVERRIDE_BRIGHTNESS` on a cadence under the 60 s override watchdog, plus an immediate walk when the operator moves the slider.
 
-**`MSG_RESTORE_BRIGHTNESS` (0x24)**, Drop brightness override.
+**`MSG_RESTORE_BRIGHTNESS` (0x24)**, **retired**: no sender, and lamps ignore it; the brightness watchdog restores. Drop brightness override.
 ```
 header(6) + sourceMac(6) + targetMac(6) +
 surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
@@ -478,15 +478,34 @@ surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
 
 MSG_EVENT and MSG_COMMAND are the two "force another lamp to do a thing" types, so both carry an 8-byte trailer (`AUTH_TAG_SIZE`): `HMAC-SHA256(key, frame_body)[:8]`, where `frame_body` is everything before the tag. `command_auth::appendTag()` writes it on send; `command_auth::verify()` checks it on receive, before the dedup-record, so a bad tag is dropped before it consumes a dedup slot. The lamp's sealed wispOps to the wisp (`MSG_CONTROL_OP`) do not use this.
 
-The wisp tags every frame it sends with the same trailer: HELLO, CLAIM, STATE, PALETTE, `MSG_OVERRIDE_BRIGHTNESS` and its wispStatus / wispConfig `MSG_CONTROL_OP`s. Every frame that admits or paints from a wisp keys on the in-frame `sourceMac`, which a sender sets freely, so every one of them carries the tag. The wisp appends it after the sequence critical section (`WISP_SEQ_PORTMUX`), and drops the frame when `appendTag()` returns 0: a missing body, a buffer without room for the tag, or a keyed HMAC failure, so a keyed wisp never sends a zero or missing tag. The tag ends every frame, so the frames keep three framing rules that stop a lamp reading it as payload: HELLO always writes its `tlv_count`, STATE always writes its TLV count byte after a W plane, and PALETTE and STATE always send the W plane when count > 0 (a tag could otherwise pass for a short W plane). Every wisp-frame parser checks `len <` a minimum and ignores the rest, so a lamp of any version, v1.3.1 included, reads a tagged frame to the same fields (`test_wisp_tag_compat` pins it, v1.3.1's STATE parser frozen in). The tag costs a lamp's relay slot 8 bytes: `wispRelay_` slots are `WISP_RELAY_FRAME_MAX`, a tagged full PALETTE. A lamp does not check a wisp frame's tag: it relays and applies wisp frames as it would untagged ones.
+The wisp tags every frame it sends with the same trailer: HELLO, CLAIM, STATE, PALETTE, `MSG_OVERRIDE_BRIGHTNESS` and its wispStatus / wispConfig `MSG_CONTROL_OP`s. Every frame that admits or paints from a wisp keys on the in-frame `sourceMac`, which a sender sets freely, so every one of them carries the tag. The wisp appends it after the sequence critical section (`WISP_SEQ_PORTMUX`), and drops the frame when `appendTag()` returns 0: a missing body, a buffer without room for the tag, or a keyed HMAC failure, so a keyed wisp never sends a zero or missing tag. The tag ends every frame, so the frames keep three framing rules that stop a lamp reading it as payload: HELLO always writes its `tlv_count`, STATE always writes its TLV count byte after a W plane, and PALETTE and STATE always send the W plane when count > 0 (a tag could otherwise pass for a short W plane). Every wisp-frame parser checks `len <` a minimum and ignores the rest, so a lamp of any version, v1.3.1 included, reads a tagged frame to the same fields (`test_wisp_tag_compat` pins it, v1.3.1's STATE parser frozen in). The tag costs a lamp's relay slot 8 bytes: `wispRelay_` slots are `WISP_RELAY_FRAME_MAX`, a tagged full PALETTE.
+
+**Keyed lamps act only on a verified wisp.** `WispGate::admit` (`components/network/mesh/wisp_gate.hpp`) runs once at the top of `MeshLink::handleRecv` for every frame a wisp uses to make a lamp act: `MSG_WISP_HELLO`, `MSG_WISP_CLAIM`, `MSG_WISP_PALETTE`, `MSG_WISP_STATE`, `MSG_OVERRIDE_BRIGHTNESS` and `MSG_CONTROL_OP` (whose wispStatus / wispConfig a lamp caches). `command_auth::checkTaggedFrame` gives the verdict: a keyed lamp verifies a frame only when its last 8 bytes are the tag over every byte before it, and then parses the body without them; a frame shorter than a header plus a tag, or with any other tail, is unverified and parsed whole. The gate then parses the frame with the type's own parser (a frame that doesn't parse drops), dedups it, and sets its relay from today's per-type policy: one hop for HELLO and PALETTE heard direct, gossip for CONTROL_OP, none for the rest. A verified frame is relayed and applied; on a keyed lamp an unverified frame is relayed and nothing else, so it changes neither the display-wisp slot, claims, palette, wisp status or config, paint nor brightness. The handler branches below the gate only parse and post. The gate's per-type dedup rings key an unverified copy under `msgType | 0x80` (`kReservedMsgTypeHighBit`), so a verified and an unverified copy of one `(sourceMac, type, seq)` are two entries: a forged copy heard first never takes the entry the genuine copy needs, and a keyed lamp relays both copies where it used to relay whichever came first. The lamp's own untagged CONTROL_OP is recorded under the key its echo would get (`WispGate::recordSentControlOp`). A keyless lamp verifies every frame and parses it whole, so its dedup, relay and apply are unchanged. Unkeyed lamps and wisps stay full mesh members: they are heard, relayed and relay; they only cannot make a keyed lamp act. The key exists only to stop a keyed lamp being forced, so a keyed lamp keeps relaying untagged frames for the lamps that still act on them.
+
+| lamp \ wisp | keyed wisp | keyless wisp (dev build, zero tag) | wisp before the tag (no trailer) |
+|---|---|---|---|
+| keyed lamp | acts | relays as before, does not act | relays as before, does not act |
+| keyless lamp | acts (tag ignored) | acts | acts |
+| lamp before the gate | acts (old parsers ignore the trailer) | acts | acts |
+
+A keyed lamp that ignores a wisp prints `[auth] wisp AA:BB:CC:DD:EE:FF ignored (no valid tag)` unguarded (signed builds have no `LAMP_DEBUG`), at most once a minute per MAC across 4 tracked MACs and at most once a second overall (`WispGate::kIgnoredLogPerMacMs`, `kIgnoredLogAnyMs`); the line fits Arduino's 64-byte `printf` stack buffer, so it allocates nothing on the receive task. The gate's rings take each ring's portMUX; its log table is touched only by `admit`, on the receive task. The app shows nothing for an ignored wisp: its wisp panel shows no wisp.
+
+A keyed wisp records a peer wisp's `MSG_WISP_CLAIM` only when its tag verifies (`WispRoster::recordPeerClaimFrame`); a keyless wisp records any CLAIM that parses. So one forged CLAIM cannot make a keyed wisp yield lamps. Where a keyless wisp sits closer to some lamps, both wisps claim them.
+
+**Threat model.** The tag stops firmware built from source without the key from making a keyed lamp act, or a keyed wisp yield a lamp. It does not stop:
+- a binary reverser: the key is in the public signed images and secure boot is off;
+- replay: the tag carries no freshness and dedup holds 20 s (`kDedupMaxAgeMs`). A replayed STATE, HELLO or CLAIM heals on the wisp's next frame within 2 to 4 s; a replayed brightness dim holds until the wisp next sends brightness (its 40 s walk). COMMAND and EVENT share this;
+- forged-copy shadowing at a keyless relay: a keyless or older lamp dedups on `(sourceMac, type, seq)` without knowing tags, so a forged copy that reaches it first is relayed and the genuine copy dropped. Keyed lamps that hear the wisp only through that relay lose that frame. Only relayed types are exposed (WISP_HELLO, WISP_PALETTE, wispStatus / wispConfig); STATE, CLAIM and brightness never relay, so paint and dim are untouched. Each frame recovers on the next cadence unless the attacker stays in range and races every seq, which is close to jamming that spot. This is accepted: keying a keyless lamp's dedup on the tag would cost every keyless lamp a second entry per frame to protect presence and status only;
+- a flood of unverified frames: each costs the receive task an HMAC, and fresh `(sourceMac, seq)` tuples share the gate's rings with real traffic, so a flood evicts entries early and a late duplicate of a real frame can be applied again (each type is idempotent on repeat);
+- jamming, and the lamp's own wispOps to the wisp (sealed with the wisp password when one is set).
 
 The 32-byte key is baked in at build time from `LAMP_COMMAND_KEY_HEX` (a 64-char hex `-D` define), read once at boot by `command_auth::initFromBuild()` before the receive callback registers, and lock-free after that. Both firmwares log `[auth] command key: present` or `absent` at boot. Key injection tracks the channel: `scripts/inject_command_key.py`, wired into the lamp and every wisp board env, injects nothing on a **dev** build (keyless/bench), and on **beta**/**stable** resolves the key from `LAMP_COMMAND_KEY_HEX` or `~/.lamp-os-command-key.hex`, failing the build if it's missing. Signed CI builds, the wisp's included, get the key via the `LAMP_COMMAND_KEY_HEX` secret. The library is `lampos-command-auth` under `software/shared`.
 
 - **Keyless build** (no key compiled in): `appendTag()` writes 8 zero bytes so the frame stays a uniform size that keyed peers still parse, and `verify()` returns true (can't verify => permissive). Dev builds mesh and cascade normally.
-- **Keyed build**: `verify()` accepts only a constant-time match. A keyed lamp drops EVENT/COMMAND from a keyless dev build because its tag is zeros.
+- **Keyed build**: `verify()` accepts only a constant-time match. A keyed lamp drops EVENT/COMMAND from a keyless dev build because its tag is zeros, and relays a dev wisp's frames without acting on them.
 - **Not secrecy**: secure boot is off and the signed binary is public, so a determined reverser can extract the key from it. This stops firmware built from source without the key.
 
-**No PROTOCOL_VERSION bump.** The tag rides as an additive frame extension — older parsers ignore the trailing bytes, and a bump would instead make mismatched peers invisible to each other, splitting the mesh for no benefit. A keyed lamp only ever drops a dev build's EVENT/COMMAND, which isn't trusted to force other lamps anyway.
+**No PROTOCOL_VERSION bump.** The tag rides as an additive frame extension — older parsers ignore the trailing bytes, and a bump would instead make mismatched peers invisible to each other, splitting the mesh for no benefit. A keyed lamp only ever ignores a dev build's EVENT/COMMAND and wisp frames, which aren't trusted to force other lamps anyway.
 **`MSG_COLOR_QUERY` (0x32)**, Directed request for a peer's full color info (base + shade gradient stops).
 
 ```

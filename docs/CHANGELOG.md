@@ -24,6 +24,20 @@ Changed; the commits hold the detail.
   signed messages as before. With 58 or more lamps fading at once, each
   lamp's fade timing reaches it a little less often (every lamp within about
   68 s at 100 lamps, from 50 s). Needs the wisp reflashed.
+- **Lamps with the command key act only on a signed wisp.** A release lamp
+  paints, dims, takes claims, palettes and status only from a wisp whose
+  messages carry a valid tag, so a wisp built without the key can no longer
+  drive it; the lamp still passes that wisp's messages on to other lamps and
+  logs `[auth] wisp <mac> ignored (no valid tag)` at most once a minute per
+  wisp. A signed wisp likewise ignores another wisp's unsigned claims. Dev
+  lamps and dev wisps work together as before. Release lamps need a release
+  wisp: reflash the wisp with `npm run wisp:flash:release` before updating
+  the lamps.
+
+### Removed
+- **Lamps ignore the retired colour override, colour restore and brightness
+  restore messages.** No firmware sends them: the wisp paints through its
+  state broadcast, and a lamp's 60 s watchdog ends a brightness dim.
 
 ### Fixed
 - **The wisp's own-address filter for control ops holds across two cores**

@@ -85,6 +85,8 @@ What differs from the C6 wisp:
 
 A signed wisp tags every message it sends with the fleet's command key, the 8-byte tag lamps already put on `MSG_EVENT` and `MSG_COMMAND` (see `command_auth` in [`docs/dev/networking.md`](../../docs/dev/networking.md)). The release images (`npm run wisp:flash:release`, both boards) are built keyed in CI. A beta or stable build, local or CI, takes the key from `LAMP_COMMAND_KEY_HEX` or `~/.lamp-os-command-key.hex` and fails without one. A dev build (`wisp:build`, `wisp:flash`, the `:s3eth` pair) runs keyless and writes a zero tag. The boot log says which: `[auth] command key: present` or `absent`.
 
+A lamp with the key acts only on a wisp whose tag verifies, so a dev wisp cannot paint, dim or claim a lamp running a release build: the lamp relays the dev wisp's messages for other lamps and prints `[auth] wisp <mac> ignored (no valid tag)` about once a minute. Dev lamps still follow a dev wisp. To drive release lamps, flash the wisp with a release image. A keyed wisp likewise ignores a peer wisp's claims unless they carry a valid tag, so it never yields a lamp to a dev wisp.
+
 ## How the user talks to it
 
 Wisp takes no BLE connections: its only BLE is the non-connectable stage beacon that hands pre-mesh lamps the softAP credentials. The app talks to wisp via any nearby lamp acting as a proxy: the lamp surfaces wisp's last-overheard `MSG_WISP_HELLO` on a BLE characteristic, and forwards ops back to wisp over the mesh. WiFi credentials are configured the same way — out of the box, flash wisp once over USB and configure it from the app.
