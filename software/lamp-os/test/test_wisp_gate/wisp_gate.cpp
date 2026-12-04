@@ -337,12 +337,61 @@ void test_ignored_line_is_rate_limited() {
   TEST_ASSERT_FALSE(ignored(kWisp, 1000 + 3 * WispGate::kIgnoredLogAnyMs));
   TEST_ASSERT_FALSE(ignored(kWisp, 1000 + WispGate::kIgnoredLogPerMacMs - 1));
   TEST_ASSERT_TRUE(ignored(kWisp, 1000 + WispGate::kIgnoredLogPerMacMs));
-  // A duplicate prints nothing.
+  // A duplicate prints nothing, even when its first copy printed nothing.
+  TEST_ASSERT_TRUE(ignored(kOtherWisp, 200000));
   const Frame f = make(t, 900, Tag::None);
-  admit(g, t, f, 200000);
+  const WispVerdict first = admit(g, t, f, 200000 + WispGate::kIgnoredLogAnyMs / 2);
+  assertAction(WispAction::RelayOnly, first);
+  TEST_ASSERT_FALSE(first.logIgnored);
   const WispVerdict dup = admit(g, t, f, 200000 + 3 * WispGate::kIgnoredLogAnyMs);
   assertAction(WispAction::Duplicate, dup);
   TEST_ASSERT_FALSE(dup.logIgnored);
+}
+
+// With more wisps than tracked slots, a new MAC displaces the one that printed
+// longest ago, so a MAC that just printed stays quiet for its minute.
+void test_ignored_line_displaces_the_oldest_mac() {
+  ca::loadKeyForTest(kKey);
+  WispGate g;
+  const uint8_t t = lp::MSG_WISP_STATE;
+  uint16_t seq = 1;
+  uint8_t macs[5][6];
+  for (uint8_t i = 0; i < 5; ++i) {
+    std::memcpy(macs[i], kWisp, 6);
+    macs[i][5] = static_cast<uint8_t>(0x10 + i);
+  }
+  auto ignored = [&](const uint8_t src[6], uint32_t nowMs) {
+    return admit(g, t, make(t, seq++, Tag::None, src), nowMs, src).logIgnored;
+  };
+  const uint32_t step = 2 * WispGate::kIgnoredLogAnyMs;
+  for (uint8_t i = 0; i < 4; ++i) TEST_ASSERT_TRUE(ignored(macs[i], i * step));
+  const uint32_t again = WispGate::kIgnoredLogPerMacMs;
+  TEST_ASSERT_TRUE(ignored(macs[0], again));
+  TEST_ASSERT_TRUE(ignored(macs[4], again + step));
+  TEST_ASSERT_FALSE(ignored(macs[0], again + 2 * step));
+}
+
+// A CLAIM whose count runs past its body parses as malformed even when the
+// tag bytes would cover the missing entry.
+void test_gate_parses_the_body_without_the_tag() {
+  for (bool keyed : {true, false}) {
+    if (keyed) ca::loadKeyForTest(kKey); else ca::clearKeyForTest();
+    WispGate g;
+    Frame f;
+    static const uint8_t entry[7] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC8};
+    f.body = lp::buildWispClaim(f.buf, sizeof(f.buf), 70, kWisp, entry, 1);
+    TEST_ASSERT_TRUE(f.body > 7);
+    f.body -= 7;  // count byte says 1, the entry is gone
+    f.len = ca::appendTag(f.buf, f.body, sizeof(f.buf));
+    TEST_ASSERT_EQUAL_size_t(f.body + lp::AUTH_TAG_SIZE, f.len);
+    if (keyed) {
+      assertAction(WispAction::Drop, admit(g, lp::MSG_WISP_CLAIM, f, 1000));
+    } else {
+      // Keyless, the whole frame is the body: the zero tag reads as the entry,
+      // as it does on every lamp before the gate.
+      assertAction(WispAction::Apply, admit(g, lp::MSG_WISP_CLAIM, f, 1000));
+    }
+  }
 }
 
 int main(int, char**) {
@@ -358,5 +407,7 @@ int main(int, char**) {
   RUN_TEST(test_keyless_lamp_dedups_and_applies_as_before);
   RUN_TEST(test_own_control_op_echo_is_a_duplicate);
   RUN_TEST(test_ignored_line_is_rate_limited);
+  RUN_TEST(test_ignored_line_displaces_the_oldest_mac);
+  RUN_TEST(test_gate_parses_the_body_without_the_tag);
   return UNITY_END();
 }

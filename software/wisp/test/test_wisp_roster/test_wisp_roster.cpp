@@ -1413,6 +1413,25 @@ void test_keyless_wisp_records_any_peer_claim(void) {
 
 // Too short for a header and a tag: a keyed wisp records nothing and reads
 // no byte before the frame.
+// A verified CLAIM whose count runs past its body records nothing: the tag
+// never reads as an entry.
+void test_peer_claim_parses_the_body_without_the_tag(void) {
+  ca::loadKeyForTest(kCommandKey);
+  uint8_t entry[7];
+  packEntry(entry, kLampX, -40);
+  uint8_t buf[64];
+  size_t body = lamp_protocol::buildWispClaim(buf, sizeof(buf), 32, kPeerLowMac,
+                                              entry, 1);
+  TEST_ASSERT_TRUE(body > 7);
+  body -= 7;  // count byte says 1, the entry is gone
+  const size_t len = ca::appendTag(buf, body, sizeof(buf));
+  TEST_ASSERT_EQUAL_size_t(body + lamp_protocol::AUTH_TAG_SIZE, len);
+  wisp::WispRoster r;
+  r.setSelfMac(kSelfMac);
+  r.recordPeerClaimFrame(buf, len, 1000);
+  TEST_ASSERT_EQUAL_size_t(0, r.peerCount());
+}
+
 void test_short_peer_claim_frame_records_nothing(void) {
   ca::loadKeyForTest(kCommandKey);
   uint8_t buf[64];
@@ -1485,6 +1504,7 @@ int main(int, char**) {
   RUN_TEST(test_keyed_wisp_ignores_unverified_peer_claim);
   RUN_TEST(test_keyed_wisp_records_verified_peer_claim);
   RUN_TEST(test_keyless_wisp_records_any_peer_claim);
+  RUN_TEST(test_peer_claim_parses_the_body_without_the_tag);
   RUN_TEST(test_short_peer_claim_frame_records_nothing);
   return UNITY_END();
 }

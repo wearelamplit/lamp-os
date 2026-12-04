@@ -250,6 +250,15 @@ void test_check_tagged_frame_length_floor() {
   }
   t = ca::checkTaggedFrame(nullptr, sizeof(frame));
   TEST_ASSERT_FALSE(t.verified);
+  // A real tag over a body shorter than a header still does not verify.
+  for (size_t body = 1; body < lp::HEADER_SIZE; ++body) {
+    uint8_t shortFrame[lp::HEADER_SIZE + ca::TAG_SIZE] = {'L', 'M', 5, 0x28, 1, 0};
+    const size_t len = ca::appendTag(shortFrame, body, sizeof(shortFrame));
+    TEST_ASSERT_EQUAL_UINT32(body + ca::TAG_SIZE, len);
+    t = ca::checkTaggedFrame(shortFrame, len);
+    TEST_ASSERT_FALSE(t.verified);
+    TEST_ASSERT_EQUAL_UINT32(len, t.bodyLen);
+  }
 }
 
 void test_check_tagged_frame_hmac_failure_is_unverified() {
