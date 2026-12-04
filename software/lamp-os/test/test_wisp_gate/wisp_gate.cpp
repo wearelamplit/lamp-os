@@ -8,8 +8,11 @@
 #include <unity.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+
+#include <sanitizer/allocator_interface.h>
 
 #include <lampos/command_auth.hpp>
 #include <lampos/protocol/control_op.hpp>
@@ -17,7 +20,6 @@
 #include <lampos/protocol/wisp.hpp>
 
 #include "../../src/components/network/mesh/wisp_gate.cpp"
-#include "../replaced_new/heap_tally.hpp"
 
 namespace lp = lamp_protocol;
 namespace ca = lamp_protocol::command_auth;
@@ -395,26 +397,54 @@ void test_gate_parses_the_body_without_the_tag() {
   }
 }
 
+// Every allocation the native build makes, new and malloc alike. ASan
+// routes them all through its allocator, which calls this hook.
+size_t g_heapAllocs = 0;
+extern "C" void countHeapAlloc(const volatile void*, size_t) { ++g_heapAllocs; }
+extern "C" void ignoreHeapFree(const volatile void*) {}
+
 // admit runs on the receive task, where nothing may allocate: no verdict,
 // tag check, dedup or ignored line takes memory, keyed or keyless.
 void test_admit_allocates_nothing() {
+  __sanitizer_install_malloc_and_free_hooks(countHeapAlloc, ignoreHeapFree);
+  {
+    void* probe = std::malloc(4);
+    std::free(probe);
+    TEST_ASSERT_EQUAL_size_t(1, g_heapAllocs);
+  }
+  const uint8_t garbage[20] = {'L', 'M', 5};
   for (bool keyed : {true, false}) {
     if (keyed) ca::loadKeyForTest(kKey); else ca::clearKeyForTest();
     WispGate g;
     uint16_t seq = 500;
+    uint32_t now = 1000;
+    uint8_t macs[6][6];
+    for (uint8_t i = 0; i < 6; ++i) {
+      std::memcpy(macs[i], kWisp, 6);
+      macs[i][5] = static_cast<uint8_t>(0x40 + i);
+    }
     for (uint8_t type : kGated) {
       for (Tag tag : {Tag::None, Tag::Valid, Tag::Zero}) {
-        const Frame f = make(type, seq++, tag);
-        const size_t before = heap_tally::g_allocs;
-        admit(g, type, f, 1000 + seq);
-        admit(g, type, f, 1001 + seq);
-        TEST_ASSERT_EQUAL_size_t(before, heap_tally::g_allocs);
+        for (const auto& mac : macs) {
+          const Frame f = make(type, seq++, tag, mac);
+          now += 300;
+          const size_t before = g_heapAllocs;
+          admit(g, type, f, now, mac);
+          assertAction(WispAction::Duplicate, admit(g, type, f, now + 1, mac));
+          admit(g, type, f, now + WispGate::kIgnoredLogPerMacMs, mac);
+          assertAction(WispAction::Drop,
+                       g.admit(type, kWisp, garbage, sizeof(garbage), now));
+          assertAction(WispAction::Pass,
+                       g.admit(lp::MSG_HELLO, kLamp, f.buf, f.len, now));
+          TEST_ASSERT_EQUAL_size_t(before, g_heapAllocs);
+        }
       }
     }
-    const size_t before = heap_tally::g_allocs;
-    g.recordSentControlOp(kLamp, 9, 2000);
-    TEST_ASSERT_EQUAL_size_t(before, heap_tally::g_allocs);
+    const size_t before = g_heapAllocs;
+    g.recordSentControlOp(kLamp, 9, now);
+    TEST_ASSERT_EQUAL_size_t(before, g_heapAllocs);
   }
+  __sanitizer_install_malloc_and_free_hooks(nullptr, nullptr);
 }
 
 int main(int, char**) {
