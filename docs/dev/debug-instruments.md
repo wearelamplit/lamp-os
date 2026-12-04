@@ -27,7 +27,7 @@ source file is where the tag's format strings live.
 | `[compos]` | `core/compositor.cpp` | Compositor quiet/normal frame accounting (`quiet=.. normal=.. otaQuietHits=.. (ota=..)`) |
 | `[override]` | `components/transient_override/color_override.cpp` | Transient color override apply / beginFade / drop-while-operator-editing |
 | `[recv]` | `components/network/mesh/mesh_link.cpp` | Mesh RX dispatch: COMMAND drops and accepts, FW_OFFER / FS_OFFER declines |
-| `[auth]` | `components/network/mesh/mesh_link.cpp` | Every build: `command key: present\|absent` at boot; on a keyed lamp, `wisp <mac> ignored (no valid tag)` for a wisp frame it relays but does not act on, at most once a minute per MAC and once a second overall (`WispGate`) |
+| `[auth]` | `components/network/mesh/mesh_link.cpp` | Every build: `command key: present\|absent` at boot; on a keyed lamp, `wisp <mac> ignored (no valid tag)` for a wisp frame it relays but does not act on, at most once a second overall, and at most once a minute per MAC while no more than 4 wisps are ignored (`WispGate`) |
 | `[send]` | `components/network/mesh/mesh_link.cpp` | COMMAND resend dropped (frame > ring cap; single-send only) |
 | `[show]` | `components/network/mesh/mesh_link.cpp` | Lamp ESP-NOW init / ready (mac) / HELLO recv (`rssi=N direct` for the originator's own copy, the reading the OTA gate uses; `relayed` for a copy another lamp rebroadcast, whose RSSI is the relayer's link) |
 | `[meshmix]` | `components/network/mesh/mesh_link.cpp` | 30 s mesh RX mix window (`hello / wisp_hello / paint / …` counts) |

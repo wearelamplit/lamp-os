@@ -87,7 +87,7 @@ The wisp's frames (`MSG_CONTROL_OP`, `MSG_WISP_HELLO`, `MSG_WISP_PALETTE`) relay
 
 `MSG_HELLO` relay is **counter-suppressed** (receive-side only, no wire change). A first-seen HELLO is not relayed immediately; `HelloRelaySuppressor` enqueues it in a 16-slot pending table keyed on `(sourceMac, seq)` with a fire delay over `kHelloRelayJitterMinMs`..`kHelloRelayJitterMaxMs` (50 to 200 ms) from `relayDelayMs`, so it differs between neighbours and lets first-ring relayers hear each other's copies before firing. Every duplicate `(sourceMac, seq)` heard before the delay elapses — the frames that `helloDedup_` would otherwise silently drop — increments that entry's `dupCount`; each duplicate is one neighbor that already relayed the beacon. At fire time (`MeshLink::tick`) an entry with `dupCount >= kHelloSuppressThreshold` (3) is dropped, since the mesh already covered it; otherwise the stored frame is relayed verbatim, refused like any send when no TX credit is free. This pulls total HELLO airtime down from ~N²/interval (every node relaying every beacon) toward the coverage the mesh actually needs, without RSSI gating. Table overflow **fails open** (relay immediately) so a full table never suppresses a relay. A suppressing node simply transmits less; old-firmware peers that relay unconditionally still interoperate, and the relayed bytes are byte-identical to what arrived. Under `LAMP_DEBUG` each lamp prints a 30 s `[hellosupp] win=30s suppressed=N relayed=M rate=XX%` line (piggybacked on the `[meshmix]` window) so the kill rate is directly observable on the bench. `MSG_WISP_HELLO` and `MSG_WISP_PALETTE` relay one hop: a lamp rebroadcasts them only when the frame transmitter equals the originator wisp (heard direct), so a relayed copy (`srcMac != sourceMac`) is not re-relayed. This carries wisp presence/palette to lamps one hop past the wisp's own radio range so the app's wisp view converges across paired lamps despite coex-dropped broadcasts, while bounding propagation to exactly one hop. Remaining wisp traffic (`CLAIM`, `STATE`, `OVERRIDE_BRIGHTNESS`) stays direct-only. Per-message-type `DedupRing` instances (separate per msgType, each sized to its traffic — 64 slots for relay-heavy types, fewer for single-hop / low-rate ones) bound the storm to ≤ N relays per cascade in an N-lamp mesh.
 
-`OVERRIDE_BRIGHTNESS` deliberately stays single-hop. They're unicast by design (`esp_now_send(targetMac, ...)` with 802.11 driver-level retries; per-link reliability is already strong). Gossip-relay would amplify airtime without obvious benefit because non-addressed receivers drop after the relay step anyway.
+`OVERRIDE_BRIGHTNESS` deliberately stays single-hop. It is unicast by design (`esp_now_send(targetMac, ...)` with 802.11 driver-level retries; per-link reliability is already strong). Gossip-relay would amplify airtime without obvious benefit because non-addressed receivers drop after the relay step anyway.
 
 ## ESP-NOW message catalog
 
@@ -684,7 +684,8 @@ shares one seq counter across all its message types, so a per-message-type
 seq gap is not loss, and `maxgap` is the real presence-stability signal. The
 STATE stream is measured by the `[wispstate]` meter
 (`components/network/mesh/wisp_state.hpp`, fed from the `MSG_WISP_STATE` recv
-arm and scoped to the display wisp): a 30 s
+arm with each frame the lamp applies, so neither a duplicate nor an ignored
+wisp counts, and scoped to the display wisp): a 30 s
 `[wispstate] win=30s recv=N adopts=A releases=R selfPresent=P` line
 (piggybacked on the `[meshmix]` window) plus an edge-only
 `[wispstate] ADOPT|RELEASE src=… seq=N` line on each paint transition (seq is

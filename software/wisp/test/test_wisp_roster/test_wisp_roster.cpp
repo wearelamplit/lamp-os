@@ -1332,8 +1332,6 @@ void test_state_frame_tagged_at_the_cap_fits(void) {
   }
 }
 
-// --- Peer CLAIM frames: a keyed wisp records only a verified claim ---
-
 namespace {
 
 const uint8_t kOtherCommandKey[32] = {
@@ -1411,10 +1409,8 @@ void test_keyless_wisp_records_any_peer_claim(void) {
   }
 }
 
-// Too short for a header and a tag: a keyed wisp records nothing and reads
-// no byte before the frame.
-// A verified CLAIM whose count runs past its body records nothing: the tag
-// never reads as an entry.
+// A verified CLAIM whose count runs past its body records nothing, since the
+// tag never reads as an entry.
 void test_peer_claim_parses_the_body_without_the_tag(void) {
   ca::loadKeyForTest(kCommandKey);
   uint8_t entry[7];
@@ -1432,6 +1428,8 @@ void test_peer_claim_parses_the_body_without_the_tag(void) {
   TEST_ASSERT_EQUAL_size_t(0, r.peerCount());
 }
 
+// A frame too short for a header and a tag records nothing on a keyed wisp,
+// which reads no byte before the frame.
 void test_short_peer_claim_frame_records_nothing(void) {
   ca::loadKeyForTest(kCommandKey);
   uint8_t buf[64];

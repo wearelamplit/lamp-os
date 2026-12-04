@@ -208,8 +208,6 @@ void test_keyed_hmac_failure_returns_zero() {
   mbedtls_sha256_stub_detail::failStarts = false;
 }
 
-// --- checkTaggedFrame ---
-
 // RFC 4231 case 1's message with its published tag as a frame's last bytes.
 void test_check_tagged_frame_verifies_rfc4231_case1() {
   uint8_t key[32] = {};

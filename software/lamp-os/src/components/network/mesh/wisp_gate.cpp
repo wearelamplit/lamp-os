@@ -31,7 +31,11 @@ WispRelay relayFor(uint8_t msgType, const uint8_t srcMac[6],
 }
 
 // An unverified copy dedups under its own key, so it never takes the entry a
-// verified copy of the same frame needs. Every gated type is below 0x80.
+// verified copy of the same frame needs.
+static_assert((lp::MSG_WISP_HELLO | lp::MSG_WISP_CLAIM | lp::MSG_WISP_PALETTE |
+               lp::MSG_WISP_STATE | lp::MSG_OVERRIDE_BRIGHTNESS |
+               lp::MSG_CONTROL_OP) < lp::kReservedMsgTypeHighBit,
+              "a gated type with the high bit set dedups both verdicts as one");
 uint8_t dedupKey(uint8_t msgType, bool verified) {
   return verified ? msgType
                   : static_cast<uint8_t>(msgType | lp::kReservedMsgTypeHighBit);

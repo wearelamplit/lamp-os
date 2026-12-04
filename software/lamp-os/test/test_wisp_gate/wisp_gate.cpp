@@ -1,4 +1,4 @@
-// WispGate: a keyed lamp acts only on a wisp frame whose command-key tag
+// A keyed lamp acts only on a wisp frame whose WispGate command-key tag
 // verifies over every byte before it, relays every copy under the same
 // per-type policy whatever the verdict, and dedups a verified and an
 // unverified copy of one (sourceMac, type, seq) apart. A keyless lamp keeps
@@ -17,6 +17,7 @@
 #include <lampos/protocol/wisp.hpp>
 
 #include "../../src/components/network/mesh/wisp_gate.cpp"
+#include "../replaced_new/heap_tally.hpp"
 
 namespace lp = lamp_protocol;
 namespace ca = lamp_protocol::command_auth;
@@ -217,7 +218,7 @@ void test_verified_copy_applies_after_a_forged_copy() {
   }
 }
 
-// Each verdict dedups on its own: a second copy of either is a duplicate, and
+// Each verdict dedups on its own. A second copy of either is a duplicate, and
 // neither copy suppresses the other.
 void test_verified_and_unverified_copies_dedup_apart() {
   ca::loadKeyForTest(kKey);
@@ -263,8 +264,8 @@ void test_relay_policy_ignores_the_verdict() {
 }
 
 // A frame too short to hold a header and a tag is unverified and keeps its
-// whole length: a keyed lamp never applies one, and a keyless lamp parses it
-// whole as before. Of these, only an empty CLAIM or PALETTE (13 bytes) parses.
+// whole length. A keyed lamp never applies one, and a keyless lamp parses it
+// whole. Of these, only an empty CLAIM or PALETTE (13 bytes) parses.
 void test_short_frames_are_unverified() {
   for (bool keyed : {true, false}) {
     if (keyed) ca::loadKeyForTest(kKey); else ca::clearKeyForTest();
@@ -289,7 +290,7 @@ void test_short_frames_are_unverified() {
 
 // A keyless lamp acts on every frame, parses it whole, and keeps one dedup
 // entry per tuple whether the copy is tagged or not.
-void test_keyless_lamp_dedups_and_applies_as_before() {
+void test_keyless_lamp_keeps_one_entry_and_applies() {
   for (uint8_t type : kGated) {
     WispGate g;
     const Frame tagged = make(type, 40, Tag::Valid);
@@ -387,10 +388,32 @@ void test_gate_parses_the_body_without_the_tag() {
     if (keyed) {
       assertAction(WispAction::Drop, admit(g, lp::MSG_WISP_CLAIM, f, 1000));
     } else {
-      // Keyless, the whole frame is the body: the zero tag reads as the entry,
-      // as it does on every lamp before the gate.
+      // Keyless, the whole frame is the body, so the zero tag reads as the
+      // entry, as on every lamp without the gate.
       assertAction(WispAction::Apply, admit(g, lp::MSG_WISP_CLAIM, f, 1000));
     }
+  }
+}
+
+// admit runs on the receive task, where nothing may allocate: no verdict,
+// tag check, dedup or ignored line takes memory, keyed or keyless.
+void test_admit_allocates_nothing() {
+  for (bool keyed : {true, false}) {
+    if (keyed) ca::loadKeyForTest(kKey); else ca::clearKeyForTest();
+    WispGate g;
+    uint16_t seq = 500;
+    for (uint8_t type : kGated) {
+      for (Tag tag : {Tag::None, Tag::Valid, Tag::Zero}) {
+        const Frame f = make(type, seq++, tag);
+        const size_t before = heap_tally::g_allocs;
+        admit(g, type, f, 1000 + seq);
+        admit(g, type, f, 1001 + seq);
+        TEST_ASSERT_EQUAL_size_t(before, heap_tally::g_allocs);
+      }
+    }
+    const size_t before = heap_tally::g_allocs;
+    g.recordSentControlOp(kLamp, 9, 2000);
+    TEST_ASSERT_EQUAL_size_t(before, heap_tally::g_allocs);
   }
 }
 
@@ -404,10 +427,11 @@ int main(int, char**) {
   RUN_TEST(test_verified_and_unverified_copies_dedup_apart);
   RUN_TEST(test_relay_policy_ignores_the_verdict);
   RUN_TEST(test_short_frames_are_unverified);
-  RUN_TEST(test_keyless_lamp_dedups_and_applies_as_before);
+  RUN_TEST(test_keyless_lamp_keeps_one_entry_and_applies);
   RUN_TEST(test_own_control_op_echo_is_a_duplicate);
   RUN_TEST(test_ignored_line_is_rate_limited);
   RUN_TEST(test_ignored_line_displaces_the_oldest_mac);
   RUN_TEST(test_gate_parses_the_body_without_the_tag);
+  RUN_TEST(test_admit_allocates_nothing);
   return UNITY_END();
 }

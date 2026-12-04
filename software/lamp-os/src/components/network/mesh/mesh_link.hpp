@@ -98,8 +98,8 @@ class MeshLink {
   // spaced unicast resend: the wisp's bursty RX-scan can drop every MAC-ARQ
   // attempt inside one scan gap, so the frame is re-sent kResends times, each
   // copy also unicast (individually MAC-acked) to the same MAC and collapsed
-  // by the receiver's dedup. Records the seq in controlOpDedup_. Returns the
-  // initial link send result.
+  // by the receiver's dedup. Records the seq with the wisp gate, so an echo
+  // reads as a duplicate. Returns the initial link send result.
   bool sendControlOpUnicast(const uint8_t targetMac[6], const uint8_t* payload,
                             size_t payloadLen);
 
@@ -188,8 +188,8 @@ class MeshLink {
   RelayStagger<lamp_protocol::WISP_RELAY_FRAME_MAX, 4> wispRelay_;
   // Verifies, dedups and sets the relay of every wisp-to-lamp frame type.
   WispGate wispGate_;
-  // Per-type dedup: seqs are independent per type, so one type's seq never
-  // suppresses another's.
+  // One dedup ring per type, since seqs are independent per type and one
+  // type's seq must never suppress another's.
   lamp_protocol::DedupRing<64> commandDedup_;
   // Greeting/expression low-rate types. 32 slots (up from 16) so a dense
   // greet-storm plus the resend copies below don't evict a still-live
