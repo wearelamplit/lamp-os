@@ -90,6 +90,14 @@ bool verify(const uint8_t* body, size_t bodyLen, const uint8_t* tag) {
   return diff == 0;
 }
 
+TaggedFrame checkTaggedFrame(const uint8_t* frame, size_t len) {
+  if (!s_hasKey) return {true, len};
+  if (!frame || len < HEADER_SIZE + TAG_SIZE) return {false, len};
+  const size_t body = len - TAG_SIZE;
+  if (!verify(frame, body, frame + body)) return {false, len};
+  return {true, body};
+}
+
 void loadKeyForTest(const uint8_t key[32]) {
   std::memcpy(s_key, key, kKeyLen);
   s_hasKey = true;
