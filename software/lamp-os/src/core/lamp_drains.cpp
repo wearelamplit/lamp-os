@@ -395,20 +395,6 @@ void Lamp::drainOverrideBrightness() {
   }
 }
 
-void Lamp::drainRestoreBrightness() {
-  {
-    lamp::PendingRestoreBrightness cmd;
-    if (lamp::pendingSlots.restoreBrightness.drain(pendingMux, cmd)) {
-#ifdef LAMP_DEBUG
-      Serial.printf("[loop] drain restoreBrightness fadeMs=%u\n",
-                    (unsigned)cmd.fadeDurationMs);
-#endif
-      lamp::overrides.brightness.restore(cmd.sourceMac, cmd.sourceKind,
-                                 cmd.fadeDurationMs);
-    }
-  }
-}
-
 // Cache wisp hello fields (version, flags, palette-id prefix).
 void Lamp::drainWispHello() {
   {

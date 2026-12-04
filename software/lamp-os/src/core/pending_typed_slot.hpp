@@ -30,7 +30,7 @@
 // T MUST be trivially copyable so the memcpy semantics are well-defined
 // across the portMUX boundary. It isn't static_asserted here so this
 // template stays usable from the native test rig where TestMux replaces
-// portMUX_TYPE; the production wire-payload types (PendingOverrideColors,
+// portMUX_TYPE; the production wire-payload types (PendingOverrideBrightness,
 // PendingWispHello, etc.) are all POD-by-construction.
 
 #if defined(ARDUINO) || defined(ESP_PLATFORM)

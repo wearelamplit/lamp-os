@@ -182,10 +182,7 @@ namespace lamp {
 // Typed-payload posts called from MeshLink's WiFi recv task. Same
 // Core 0 → Core 1 hand-off as the JSON slots above: any decode runs before
 // portMUX is taken, and only a bounded copy runs under it, with no heap.
-void postPendingOverrideColors(const PendingOverrideColors& src)         { pendingSlots.overrideColors.post(pendingMux, src); }
-void postPendingRestoreColors(const PendingRestoreColors& src)           { pendingSlots.restoreColors.post(pendingMux, src); }
 void postPendingOverrideBrightness(const PendingOverrideBrightness& src) { pendingSlots.overrideBrightness.post(pendingMux, src); }
-void postPendingRestoreBrightness(const PendingRestoreBrightness& src)   { pendingSlots.restoreBrightness.post(pendingMux, src); }
 void postPendingWispHello(const PendingWispHello& src)                   { pendingSlots.wispHello.post(pendingMux, src); }
 void postPendingWispPalette(const PendingWispPalette& src)               { pendingSlots.wispPalette.post(pendingMux, src); }
 void postPendingWispClaim(const lamp_protocol::ParsedWispClaim& wc) {
@@ -935,9 +932,8 @@ void lamp::Lamp::setup() {
 //   * drainSocialDispositions runs AFTER drainSettingsBlob so both NVS
 //     writers serialise against the shared config store on this core.
 //
-//   * Transient-override drains (overrideColors / restoreColors /
-//     overrideBrightness / restoreBrightness) run BEFORE the override
-//     state-machine tick at the tail so any newly-armed fade animates
+//   * The transient-override drain (overrideBrightness) runs BEFORE the
+//     override state-machine tick at the tail so any newly-armed fade animates
 //     starting on the same tick it arrived.
 //
 // See each drain helper's body for the per-slot detail.
@@ -1098,11 +1094,7 @@ void lamp::Lamp::tick() {
   drainInboundOp();
   drainRemoteOp();
 
-  // Transient-override drains. Each block drains its typed slot
-  // and dispatches to the matching override instance based on the
-  // `surface` byte (Base / Shade / BaseAndShade).
   drainOverrideBrightness();
-  drainRestoreBrightness();
   drainWispHello();
   drainWispPalette();
   drainWispClaim();

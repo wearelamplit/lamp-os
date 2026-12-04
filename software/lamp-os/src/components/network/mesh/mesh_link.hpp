@@ -18,6 +18,7 @@
 #include "resend_ring.hpp"
 #include "pending_slots.hpp"
 #include "wisp_coex.hpp"
+#include "wisp_gate.hpp"
 #include "wisp_state.hpp"
 #include "meshmix.hpp"
 #include "util/color.hpp"
@@ -49,10 +50,7 @@ using ControlOpHandler = std::function<void(const uint8_t* payload, size_t len,
 // handleRecv stays a thin parse-and-route layer with no knowledge of which
 // slot a message type lands in. A Parsed* forwarder copies out of the recv
 // buffer into its slot before returning.
-void postPendingOverrideColors(const PendingOverrideColors& src);
-void postPendingRestoreColors(const PendingRestoreColors& src);
 void postPendingOverrideBrightness(const PendingOverrideBrightness& src);
-void postPendingRestoreBrightness(const PendingRestoreBrightness& src);
 void postPendingWispHello(const PendingWispHello& src);
 void postPendingWispPalette(const PendingWispPalette& src);
 void postPendingWispClaim(const lamp_protocol::ParsedWispClaim& wc);
@@ -188,26 +186,10 @@ class MeshLink {
   // relays inline.
   RelayStagger<lamp_protocol::CONTROL_MAX_SIZE, 2> controlRelay_;
   RelayStagger<lamp_protocol::WISP_RELAY_FRAME_MAX, 4> wispRelay_;
-  lamp_protocol::DedupRing<64> controlOpDedup_;
-  // Per-type dedup. Each new MSG_* gets its own ring so a
-  // CONTROL_OP seq doesn't accidentally suppress an OVERRIDE_COLORS seq
-  // from the same sender (seqs are independent per type).
-  lamp_protocol::DedupRing<16> overrideColorsDedup_;
-  lamp_protocol::DedupRing<16> restoreColorsDedup_;
-  lamp_protocol::DedupRing<16> overrideBrightnessDedup_;
-  lamp_protocol::DedupRing<16> restoreBrightnessDedup_;
-  lamp_protocol::DedupRing<32> wispHelloDedup_;
-  // Wisp claim broadcasts. No relay; dedup prevents repeat-fire on direct
-  // reception. Entries accumulate in LampRoster's fleet cache for
-  // CHAR_WISP_CLAIMS and display-slot admission.
-  lamp_protocol::DedupRing<16> wispClaimDedup_;
-  // Wisp manualPalette broadcasts. Adopted only when heard directly (no
-  // relay). Lamps DO act on the payload: cache it for the app to read via
-  // CHAR_WISP_STATUS.
-  lamp_protocol::DedupRing<32> wispPaletteDedup_;
-  // Declarative per-lamp state from the wisp. No relay; dedup prevents
-  // repeat-fire on direct reception.
-  lamp_protocol::DedupRing<16> wispStateDedup_;
+  // Verifies, dedups and sets the relay of every wisp-to-lamp frame type.
+  WispGate wispGate_;
+  // Per-type dedup: seqs are independent per type, so one type's seq never
+  // suppresses another's.
   lamp_protocol::DedupRing<64> commandDedup_;
   // Greeting/expression low-rate types. 32 slots (up from 16) so a dense
   // greet-storm plus the resend copies below don't evict a still-live
