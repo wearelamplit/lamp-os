@@ -11,7 +11,8 @@ FIXTURE = json.loads((Path(__file__).parent / "fixtures/image_descriptor.json").
 SEED = bytes.fromhex(FIXTURE["test_seed"])
 PUB = bytes.fromhex(FIXTURE["test_public_key"])
 VECTORS = {v["kind"]: v for v in FIXTURE["descriptors"]}
-FIRMWARE = bytes.fromhex(FIXTURE["image"]["firmware"])
+IMAGE = FIXTURE["image"]
+FIRMWARE = bytes.fromhex(IMAGE["firmware"])
 
 
 def _ed25519():
@@ -81,8 +82,9 @@ class Signed:
     """Runs the shipped sign() in a temp tree: a VERSION file, the throwaway key
     and a firmware.bin. Returns the parsed parts of the signed output."""
 
-    def __init__(self, firmware=FIRMWARE, version="1.2.3", channel="beta",
-                 env=FakeEnv(custom_lamp_variant="standard")):
+    def __init__(self, firmware=FIRMWARE, version=IMAGE["version_file"],
+                 channel=IMAGE["channel_env"],
+                 env=FakeEnv(custom_lamp_variant=IMAGE["lamp_variant"])):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             (d / "VERSION").write_text(version + "\n")
@@ -183,6 +185,10 @@ class Kinds(unittest.TestCase):
         for env in (FakeEnv(custom_lamp_variant="standard"),
                     FakeEnv(custom_lamp_variant="standard", custom_image_kind="lamp")):
             self.assertTrue(VERIFY(PUB, Signed(env=env).dsig[4:], golden(1)))
+
+    def test_the_cli_signs_kind_1(self):
+        combined = f'{IMAGE["lamp_variant"]}-{IMAGE["channel_env"]}'
+        self.assertTrue(VERIFY(PUB, Signed(channel=combined, env=None).dsig[4:], golden(1)))
 
     def test_an_unknown_kind_option_fails_the_build(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
@@ -293,17 +299,23 @@ class CurrentLampVerifier(unittest.TestCase):
 
 
 class BuildId(unittest.TestCase):
-    def commit(self, d):
+    def commit(self, d, object_format="sha1"):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         g = lambda *a: subprocess.run(["git", "-C", str(d), *a], check=True,
                                       capture_output=True, text=True, env=env).stdout.strip()
-        g("init", "-q")
+        g("init", "-q", f"--object-format={object_format}")
         g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
         return g("log", "-1", "--format=%H")
 
     def test_build_id_is_the_first_8_bytes_of_head(self):
         with tempfile.TemporaryDirectory() as d:
             sha = self.commit(d)
+            self.assertEqual(sign_firmware.build_id(Path(d)), bytes.fromhex(sha)[:8])
+
+    def test_build_id_reads_a_sha256_repository(self):
+        with tempfile.TemporaryDirectory() as d:
+            sha = self.commit(d, "sha256")
+            self.assertEqual(len(sha), 64)
             self.assertEqual(sign_firmware.build_id(Path(d)), bytes.fromhex(sha)[:8])
 
     def test_build_id_fails_without_a_commit(self):

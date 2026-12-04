@@ -88,7 +88,7 @@ DSIG_MAGIC = b"LDSG"
 DSIG_LEN = 68
 
 # Image descriptor: the 84-byte message the DSIG signature covers. The tag
-# keeps it from ever verifying as a legacy 32-byte digest signature.
+# keeps it from verifying as any other 84-byte message signed with this key.
 DESCRIPTOR_TAG = b"LAMPOS-IMGDESC-1"
 DESCRIPTOR_LEN = 84
 KIND_LAMP = 1

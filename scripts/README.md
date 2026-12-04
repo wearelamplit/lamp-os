@@ -115,7 +115,7 @@ neither. Cross-channel migration only via USB re-flash.
     option, `lamp` by default or `wisp`; any other value fails the build.
   - LSIG: magic + channel + version + signedRegionLen + reserved + ed25519
     signature over `sha256(firmware.bin ∥ DSIG)`, so `signedRegionLen = L + 68`.
-    Lamps verify only this footer today and accept the image as before.
+    Lamps verify this footer and accept the image as before.
 - Version source: the root `VERSION` file. `inject_version.py` reads it and
   injects the `LAMP_FW_*` build defines for lamp + wisp; `sign_firmware.py`
   reads the same `VERSION` file to stamp both signatures.
