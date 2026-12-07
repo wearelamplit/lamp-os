@@ -384,6 +384,8 @@ surface(1) + sourceKind(1) + fadeDurationMs(2 LE) + brightness(1)
 
 surface is Base/Shade/BaseAndShade (0x01/0x02/0x03); any other value,
 0xFF included, is rejected by the parser.
+sourceKind: 0x00 None, 0x01 Wisp, 0x10..0xFE user-defined, 0xFF Any;
+0x02..0x0F (reserved) is rejected by the parser.
 ```
 
 `brightness` is a relative factor: output = min(baseline, max(baseline × factor / 100, 20)), where baseline is the lamp's own current effective brightness. It scales, never raises: a lamp already below 20% is left as-is. The floor is a 20% output clamp enforced lamp-side at apply, so a forged factor=0 frame still lands at 20% output — nothing blacks out a space.

@@ -24,6 +24,7 @@ Changed; the commits hold the detail.
   signed messages as before. With 58 or more lamps fading at once, each
   lamp's fade timing reaches it a little less often (every lamp within about
   68 s at 100 lamps, from 50 s). Needs the wisp reflashed.
+
 ### Fixed
 - **The wisp's own-address filter for control ops holds across two cores**
   (the S3's ESP-NOW receive runs on the other core from the loop), and its

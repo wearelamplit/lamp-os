@@ -291,8 +291,8 @@ class WispStatus {
   final OscRole oscRole;
 
   /// Color the wisp renders on its own 30-pixel ring when sourceMode is
-  /// Off. Does NOT propagate to the lamp grid. Off mode broadcasts
-  /// RESTORE so the lamps drop any prior override. Defaults to a warm
+  /// Off. Does NOT propagate to the lamp grid: in Off mode the wisp's
+  /// state broadcast names no lamp, so lamps ease home. Defaults to a warm
   /// candle-amber matching the firmware fallback, since the status carries
   /// it only in Off mode.
   final LampColor offColor;
