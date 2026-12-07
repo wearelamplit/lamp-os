@@ -18,8 +18,6 @@
 //   override.hpp    MSG_OVERRIDE_BRIGHTNESS (0x23).
 //   dedup_ring.hpp  DedupRing (gossip-relay dup suppressor; not a message).
 //   sender_seq.hpp  SenderSeq (a node's per-boot random-start frame seq).
-//   paint_timing.hpp  Wisp paint watchdog constant (not a message;
-//                     compile-time timing).
 //
 // The version byte at data[2] is a receive range, not a single number.
 // PROTOCOL_VERSION_EMIT goes on the wire; inspect() accepts
@@ -44,7 +42,6 @@
 #include <lampos/protocol/override.hpp>
 #include <lampos/protocol/dedup_ring.hpp>
 #include <lampos/protocol/sender_seq.hpp>
-#include <lampos/protocol/paint_timing.hpp>
 
 namespace lamp_protocol {
 

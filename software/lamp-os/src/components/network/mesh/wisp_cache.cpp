@@ -260,7 +260,7 @@ bool LampRoster::getWispStatusReadJson(std::string& out, size_t maxLen) {
   if (!copied) return wispStatusOom();
 
   try {
-    // Local wisp-control state from ColorOverride, not from the cache, so a
+    // Local wisp-control state from the provider, not from the cache, so a
     // fresh app connection sees it even before any hello has been cached.
     if (lampWispStateProvider_ != nullptr) {
       LampWispState ws = lampWispStateProvider_();

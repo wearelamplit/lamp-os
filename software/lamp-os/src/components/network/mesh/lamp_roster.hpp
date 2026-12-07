@@ -418,7 +418,8 @@ class LampRoster {
 
   // Current wisp-control state per surface: whether each surface is
   // actively wisp-painted and the most recent paint color.
-  // Set via setLampWispStateProvider() to keep ColorOverride coupling in lamp.cpp.
+  // Supplied through setLampWispStateProvider(), so the roster never reaches
+  // the compositor.
   struct LampWispState {
     bool        controllingBase = false;
     bool        controllingShade = false;

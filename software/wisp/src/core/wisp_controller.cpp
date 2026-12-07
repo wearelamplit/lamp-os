@@ -118,10 +118,9 @@ void WispController::renderRing() {
                         ? config_.pixelCount()
                         : wisp::kMaxRingPixels;
   const bool off = effectiveOff();
-  // Old lamps get released on ArtNet the same way mesh lamps are released
-  // (isWispActive=0): no frames at all, rather than being driven to the
-  // off-color or, with no palette, to black. Stays immediate; only the local
-  // ring fades.
+  // Old lamps get released on ArtNet by no frames at all, rather than being
+  // driven to the off-color or, with no palette, to black; mesh lamps by a
+  // MSG_WISP_STATE that drops them. Stays immediate; only the local ring fades.
   artnet_.setActive(!off && !palette_.colors().empty());
 
   uint8_t target[wisp::kMaxRingPixels * 3];

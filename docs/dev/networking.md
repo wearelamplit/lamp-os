@@ -393,9 +393,9 @@ sourceKind: 0x00 None, 0x01 Wisp, 0x10..0xFE user-defined, 0xFF Any;
 Source-gate: a lamp accepts a brightness override only from the wisp that currently claims it (fresh `MSG_WISP_CLAIM` in the display slot). The wisp broadcasts claims every other 2 s presence tick (~4 s) in every source mode incl Off, so the gate holds even when the wisp paints no colors. On a keyed lamp both the CLAIM and the dim must carry a valid command-key tag, so firmware built without the key cannot dim it; a keyless lamp takes any sender's word. The wisp re-asserts brightness by walking its claimed lamps with unicast `MSG_OVERRIDE_BRIGHTNESS` on a cadence under the 60 s override watchdog, plus an immediate walk when the operator moves the slider.
 
 **Fade behavior on receivers:**
-- Fade happens in `ConfiguratorBehavior::draw` (single source of truth for per-pixel interpolation). Override modules set the target colors + `fadeDurationMs` once at apply-time.
-- Mid-fade interrupt: a new OVERRIDE arriving during an in-flight fade snapshots the current interpolated buffer as the new "from", smooth handoff, no visual jerk.
-- Watchdog auto-restore uses a sensible default fade (~1 s) since no sender supplied one. The colour `ColorOverride` watchdog is inert now that wisp colour rides `MSG_WISP_STATE` (no colour override message); STATE freshness is the paint hold. The brightness watchdog stays its own separate 60 s constant (`brightness_override.hpp`) — its 40 s unicast re-assert walk keeps it well inside that window.
+- `BrightnessOverride::effective` eases the factor over `fadeDurationMs` and applies it to the live baseline on every read, so a baseline that moves mid-fade (crowd dim, home mode) carries through.
+- Mid-fade interrupt: a frame arriving while an override is fading or held eases from the prior target factor, so an overtaking dim glides instead of snapping.
+- Watchdog: a held override with no frame for `BrightnessOverride::kPaintWatchdogMs` (60 s) restores, with the last frame's fade. The wisp's 40 s unicast re-assert walk keeps it inside that window. Wisp colour has no watchdog: `MSG_WISP_STATE` freshness is the paint hold.
 - Brightness uses a change-driven callback: `BrightnessOverride::tick` invokes the registered callback only when the integer-rounded value actually changes, no per-frame `setBrightness` regression.
 
 ### Tier 4: Expression announce

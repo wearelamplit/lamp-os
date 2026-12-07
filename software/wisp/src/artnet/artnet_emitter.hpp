@@ -32,7 +32,7 @@ class ArtnetEmitter {
   // Gates emission. Off (source Off, an OSC stream gone stale, or an empty
   // palette) stops frames rather than sending an off-color: pre-mesh lamps
   // hit their 30 s ArtNet timeout and fade back to their own scene. Mesh
-  // lamps get the equivalent release via isWispActive=0.
+  // lamps get the equivalent release from a MSG_WISP_STATE that drops them.
   void setActive(bool active);
 
   // Style the next frame samples with; takes effect on the next emit.

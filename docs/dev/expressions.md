@@ -305,7 +305,7 @@ A yawn spreads by its own rules on top of the mirror (`YawnContagion`, `behavior
 Host-side tests are per-folder PlatformIO suites under `software/lamp-os/test/` (each `test_<name>/` dir is its own suite; there is no single `test/native/` path). Run them with `npm run lamp:test`. The native env builds every suite under ASan and UBSan with undefined behaviour fatal (`platformio.ini`), so an overrun fails its test instead of passing by luck, at about twice the plain run time. Existing coverage:
 
 - `test/test_personality_engine/personality_engine.cpp`, auto-trigger cadence, enable/disable
-- `test/test_transient_override/transient_override.cpp`, the ColorOverride state machine that drives per-surface wisp presence
+- `test/test_transient_override/transient_override.cpp`, the BrightnessOverride state machine (space dim) and the expression weight blend
 - `test/test_local_test_wave/local_test_wave.cpp`, the shipped manager: the app's Test (colours and saved-by-name) and the type-only trigger shifty chains into glitchy with announce and, with `cascadeEnabled`, cascade only once they have played, and send nothing when they cannot play or the type is continuous or an OTA runs; a Test tapped again after a refusal is admitted afresh; `broadcastInvocation` still forces its cascade; a peer's invocation sends neither
 - `test/test_cascade_dedup/cascade_dedup.cpp`, `RecentCascade` (`expressions/recent_cascade.hpp`) keying, eviction and retire
 - `test/test_expression_primitives/expression_primitives.cpp`, Zone/Points/Size primitive helpers, `timeReached` wrap safety, `rewindBeforeExhaust`

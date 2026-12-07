@@ -47,7 +47,6 @@
 #include "core/personality_engine.hpp"
 #include "core/arrival_notifier.hpp"
 #include "components/transient_override/brightness_override.hpp"
-#include "components/transient_override/color_override.hpp"
 #include "expressions/expression_manager.hpp"
 #include "expressions/expression_upsert.hpp"
 #include "behaviors/configurator.hpp"
@@ -333,7 +332,6 @@ void renderShadeColors(JsonArray arr) {
   // A rapid write mid-fade re-anchors fade-from to the in-progress value, so
   // drags rubber-band smoothly instead of snapping.
   shadeConfiguratorBehavior.showScene(scene, lamp::kDefaultFadeMs);
-  lamp::overrides.shade.rebaseline(scene.colors);
   // Reflect the new shade in the BLE adv so phones and v1 neighbours see it
   // without connecting. Base and shade both carry their blended identity
   // color.
@@ -355,7 +353,6 @@ void renderBaseColors(JsonArray arr) {
   // fb->buffer only for the first, so knockout dimming cannot flicker a fade.
   // No mid-fade guard needed here.
   baseConfiguratorBehavior.showScene(scene, lamp::kDefaultFadeMs);
-  lamp::overrides.base.rebaseline(scene.colors);
   // Reflect the new base in the BLE adv as its blended identity color.
   const auto& shadeStops = config.shade.broadcastColors();
   bt.setAdvertisedColors(
@@ -1108,14 +1105,11 @@ void lamp::Lamp::tick() {
   drainEvent();
   drainFirmwareControl();
 
-  // Drive the override state machines. tick() is cheap when Idle
-  // (single load + branch) so call unconditionally. Brightness tick uses
-  // the same baseline as applyEffectiveBrightness so the change-driven
-  // callback's view stays consistent across the fade window.
+  // Brightness tick uses the same baseline as applyEffectiveBrightness so
+  // the change-driven callback's view stays consistent across the fade
+  // window.
   {
     const uint32_t now = millis();
-    lamp::overrides.base.tick(now);
-    lamp::overrides.shade.tick(now);
     lamp::overrides.brightness.tick(now, effectiveBrightness());
 
     // User brightness micro-fade tick. Only runs when no transient

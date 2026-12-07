@@ -74,11 +74,8 @@ struct BehaviorContext {
   // ExpressionManager populates [shade, base] in begin() so
   // Expression::shouldAffectBuffer() can route by target without a global.
   std::vector<FrameBuffer*> expressionFrameBuffers;
-  // Transient color overrides drive their target colors + fade
-  // duration through ConfiguratorBehavior::beginFade() so per-pixel fade
-  // stays a single source of truth in the configurator's draw loop. The
-  // standard lamp wires these at setup; ColorOverride::bind() routes to
-  // the right surface (base vs shade) at apply time.
+  // The base and shade colour configurators, wired by the standard lamp at
+  // setup. The compositor layers the wisp paint above them.
   ConfiguratorBehavior* baseConfigurator = nullptr;
   ConfiguratorBehavior* shadeConfigurator = nullptr;
   // Mesh identity surface for custom behaviors. Wired by the framework

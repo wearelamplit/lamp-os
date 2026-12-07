@@ -21,7 +21,6 @@
 #include "components/network/ble/ble_control.hpp"
 #include "components/network/mesh/lamp_roster.hpp"
 #include "components/transient_override/brightness_override.hpp"
-#include "components/transient_override/color_override.hpp"
 #include "config/config_codec.hpp"
 #include "core/animated_behavior.hpp"
 #include "core/behavior_stack_builder.hpp"
@@ -185,18 +184,11 @@ void initBehaviors(lamp::Features features, lamp::Lamp& self) {
   behaviorCtx.expressionFrameBuffers.clear();
   behaviorCtx.expressionFrameBuffers.push_back(&shade);
   behaviorCtx.expressionFrameBuffers.push_back(&base);
-  // Publish the two configurator pointers so the per-surface
-  // ColorOverride instances can resolve their target configurator via
-  // bind() without grabbing globals.
   behaviorCtx.baseConfigurator = &baseConfiguratorBehavior;
   behaviorCtx.shadeConfigurator = &shadeConfiguratorBehavior;
   // Mesh + identity surface for custom behaviors
   behaviorCtx.lampRoster = &lamp::lampRoster;
   behaviorCtx.meshLink = &meshLink;
-  // bind() the override instances. From here on apply()/restore() will
-  // drive the right configurator's beginFade.
-  lamp::overrides.base.bind(behaviorCtx, lamp_protocol::OverrideSurface::Base);
-  lamp::overrides.shade.bind(behaviorCtx, lamp_protocol::OverrideSurface::Shade);
   // Provider that the CHAR_WISP_STATUS read merges into the JSON. Wisp control
   // is driven by MSG_WISP_STATE, so both surfaces share the compositor's
   // STATE-derived active flag + the colours the wisp is taking them to.
