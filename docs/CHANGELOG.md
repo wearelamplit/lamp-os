@@ -48,6 +48,9 @@ Changed; the commits hold the detail.
 - **Lamps ignore the retired colour override, colour restore and brightness
   restore messages.** No firmware sends them: the wisp paints through its
   state broadcast, and a lamp's 60 s watchdog ends a brightness dim.
+- **The app adds up to 8 colours to a wisp's Manual palette**, down from 16.
+  A wisp already holding more keeps them, and the app shows and saves them
+  all; it only stops adding past 8. The wisp still holds 16.
 
 ## 1.3.9
 

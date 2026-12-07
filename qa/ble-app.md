@@ -281,10 +281,15 @@ Give the wisp a rich config (20-character name, password, oscRole
 secondary, brightness 80) and note the lamp's `notify len=`: saves still
 confirm within a few seconds.
 
-P16 — **a Manual palette holds 16 colours.** Same setup as P14. In the
-editor add colours: the `+` stops at 16. Save 16 colours with white on each:
-the wisp's serial prints `setManualPalette colors=16`, the save confirms, and
-the wisp's ring shows all 16.
+P16 — **the app adds up to 8 colours, and keeps a longer palette whole.**
+Same setup as P14. In the editor add colours: Add Color goes away at 8. Save
+8 colours with white on each: the wisp's serial prints
+`setManualPalette colors=8`, the save confirms, and the wisp's ring shows all
+8. Then save 12 colours from an app build older than this change, and open the
+palette in this build: the bar and the editor show all 12 and Add Color is
+gone. Change one colour and Save: the serial prints `colors=12` and the ring
+shows all 12 with the change. Remove one and Save: `colors=11`, and Add Color
+stays gone until the palette is under 8.
 
 P17 — **a settings change the wisp never gets is read back.** Same setup as
 P14. Open the Settings tab, move brightness, and
@@ -408,8 +413,9 @@ BT reading where the lamp has one and "no reading" otherwise.
   line with no Save until the wisp's own status arrives.
 - P15: a save confirms only on its own echo, in any
   source mode, and never shows "saved" for a palette the wisp does not hold.
-- P16: the editor stops at 16 colours, and 16 white-heavy colours save
-  whole.
+- P16: the editor adds up to 8 colours, 8 white-heavy colours save whole,
+  and a palette the wisp already holds above 8 shows and saves whole, only
+  ever shrinking.
 - P17: a settings change the wisp never applied goes back to the wisp's value
   within about 5 s; one it applied stays.
 - P18: no `setManualPalette` leaves the app while the palette is unread, a

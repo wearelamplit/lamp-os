@@ -98,7 +98,8 @@ void main() {
       expect(n.manualPaletteDirty, isTrue);
     });
 
-    test('caps the draft at 16 colors', () async {
+    test('append stops at the add cap; a whole-list edit keeps up to the '
+        "wisp's cap", () async {
       final ble = InMemoryBleClient();
       await primeStatus(ble, '{"wispMac":"AA:BB:CC:DD:EE:FF"}');
       final c = makeContainer(ble: ble);
@@ -109,19 +110,51 @@ void main() {
         for (var i = 0; i < 20; i++) LampColor(r: i, g: i, b: i, w: 0),
       ];
 
-      for (final color in colors.take(12)) {
+      for (final color in colors.take(5)) {
         n.appendManualPaletteColor(color);
       }
-      expect(n.draftManualPalette, colors.take(12));
-      for (final color in colors.skip(12)) {
+      expect(n.draftManualPalette, colors.take(5));
+      for (final color in colors.skip(5)) {
         n.appendManualPaletteColor(color);
       }
-      expect(n.draftManualPalette, colors.take(16));
+      expect(n.draftManualPalette, colors.take(8));
 
       n.setManualPaletteDraft(colors.take(12).toList());
       expect(n.draftManualPalette, colors.take(12));
+      n.appendManualPaletteColor(colors[19]);
+      expect(n.draftManualPalette, colors.take(12));
       n.setManualPaletteDraft(colors);
       expect(n.draftManualPalette, colors.take(16));
+    });
+
+    test('a saved palette above the add cap saves whole after a swatch edit',
+        () async {
+      final saved = [
+        for (var i = 0; i < 12; i++) LampColor(r: 10 * i, g: 3, b: 200 - i, w: i),
+      ];
+      final ble = PaletteBle(lampId)..seedPalette(saved);
+      final (_, n) = await openWisp(ble, statingStatus(wispA, saved));
+      expect(n.draftManualPalette, saved);
+
+      const edited = LampColor(r: 1, g: 2, b: 3, w: 0);
+      n.updateManualPaletteColor(10, edited);
+      final f = n.setManualPalette();
+      await Future<void>.delayed(Duration.zero);
+      final op = jsonDecode(utf8.decode(ble.paletteWrites.single))
+          as Map<String, dynamic>;
+      final sent = [
+        for (final c in op['colors'] as List)
+          LampColor(
+            r: (c as List)[0] as int,
+            g: c[1] as int,
+            b: c[2] as int,
+            w: c.length > 3 ? c[3] as int : 0,
+          ),
+      ];
+      expect(sent, [...saved]..[10] = edited);
+      ble.notifyStatus(echoOfLastPaletteSave(ble, lampId));
+      await f;
+      expect(n.savedManualPalette, hasLength(12));
     });
 
     test('setManualPalette clears the dirty flag once the wisp echoes it',
