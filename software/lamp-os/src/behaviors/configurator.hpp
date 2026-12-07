@@ -80,7 +80,7 @@ class ConfiguratorBehavior : public AnimatedBehavior {
   // there would fragment the heap. Raw, like beginFade.
   void setSolid(Color c);
 
-  // Fade-tracking state: whether the configurator is mid-fade.
+  // Whether the configurator is mid-fade.
   uint32_t fadeStartMs() const { return fadeStartMs_; }
   uint32_t fadeDurationMs() const { return fadeDurationMs_; }
   bool fadeActive(uint32_t nowMs) const;

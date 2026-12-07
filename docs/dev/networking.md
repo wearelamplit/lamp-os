@@ -357,7 +357,7 @@ When a password is set, the wisp rejects plaintext (both `0x01`-prefixed and bar
 
 ### Tier 3: Transient overrides
 
-Types 0x21 (colour override), 0x22 (colour restore) and 0x24 (brightness restore) are retired and have no constant in `MsgType`: no firmware sends them, and a lamp treats them as any unknown type, neither acting on nor relaying them (`test_types_outside_the_gate_pass` pins the gate's side). Older firmware in the field may still send them, so the numbers stay reserved and must not be reused. Wisp paint is declared in `MSG_WISP_STATE`; STATE-absence eases a lamp home, and the 60 s watchdog ends a brightness dim.
+Types 0x21 (colour override), 0x22 (colour restore) and 0x24 (brightness restore) are retired and have no constant in `MsgType`: no current firmware sends them, and a lamp treats them as any unknown type, neither acting on nor relaying them (`test_types_outside_the_gate_pass` pins the gate's side). Older firmware in the field may still send them, so the numbers stay reserved and must not be reused. Wisp paint is declared in `MSG_WISP_STATE`; STATE-absence eases a lamp home, and the 60 s watchdog ends a brightness dim.
 
 **Paint hold (STATE-driven)**: the wisp sends no per-lamp paint unicast and
 runs no per-lamp keep-alive, and it retries no unicast that FAILs. The space-dim

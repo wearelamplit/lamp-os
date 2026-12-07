@@ -1,7 +1,7 @@
 // BrightnessOverride (fade, source ownership, claim gate, watchdog
 // auto-restore, change-driven callback) and the expression weight blend.
 // The modules are re-implemented inline so the native rig needs no firmware
-// link; each test pins the observable contract. The watchdog window comes
+// link, so each test pins the copy's contract. The watchdog window comes
 // from the production class. millis() is a global the tests advance.
 
 #include <unity.h>

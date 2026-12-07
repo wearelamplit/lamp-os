@@ -121,7 +121,7 @@ enum MsgType : uint8_t {
   // --- Wisp + transient overrides + events ---
   MSG_WISP_HELLO          = 0x20,  // wisp presence beacon
   // 0x21 (colour override) and 0x22 (colour restore) are retired. Never
-  // reuse them: older firmware in the field may still send them. Lamps treat
+  // reuse them, since older firmware in the field may still send them. Lamps treat
   // them as unknown types.
   MSG_OVERRIDE_BRIGHTNESS = 0x23,
   // 0x24 (brightness restore) is retired the same way.

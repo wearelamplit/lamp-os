@@ -13,8 +13,7 @@
 // applyEffectiveBrightness): no setBrightness() gets pushed into the
 // strip every frame, only when the user-visible level moves.
 //
-// Source ownership: a restore from a different sourceKind (and not Any)
-// is a no-op.
+// A restore from a different sourceKind (and not Any) is a no-op.
 
 #include <cstdint>
 #include <functional>
@@ -80,8 +79,7 @@ class BrightnessOverride {
   // between the wisp's sparse re-asserts. No-op unless holding a wisp override.
   void touchApply(uint32_t nowMs);
 
-  // Operator-priority lockout: while set, apply() drops wisp-sourced
-  // overrides. Set on by the app when the brightness slider is being
+  // While set, apply() drops wisp-sourced overrides. Set on by the app when the brightness slider is being
   // dragged; off when the user releases it.
   void setOperatorEditing(bool editing) { operatorEditing_ = editing; }
   bool operatorEditing() const { return operatorEditing_; }
