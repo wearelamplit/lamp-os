@@ -56,7 +56,7 @@ Four behavioral tiers, each with its own crypto posture, reach, and lifetime:
 |---|---|---|---|---|
 | **Presence** | Broadcast (lamp: 30s, wisp: 2s) | Plaintext | None, pure state report | `MSG_HELLO`, `MSG_WISP_HELLO` |
 | **Wisp control** | Unicast (lamp → wisp) or broadcast (wisp → lamps) | Sealed wispOp OR plaintext JSON | Wisp-side NVS; lamps only cache what the wisp reports | `MSG_CONTROL_OP` |
-| **Transient overrides** | Unicast | 8-byte command-key tag from a wisp (`command_auth`) | RAM-only; watchdog-released after 60s | `MSG_OVERRIDE_BRIGHTNESS` (space-dim). Lamps ignore `MSG_OVERRIDE_COLORS`, `MSG_RESTORE_COLORS` and `MSG_RESTORE_BRIGHTNESS`: no firmware sends them. Wisp paint is declared in `MSG_WISP_STATE`. |
+| **Transient overrides** | Unicast | 8-byte command-key tag from a wisp (`command_auth`) | RAM-only; watchdog-released after 60s | `MSG_OVERRIDE_BRIGHTNESS` (space-dim). Wisp paint is declared in `MSG_WISP_STATE`. |
 | **Expression announce / directed** | No relay: EVENT nearby-broadcast, COMMAND targeted (addressedToUs filter on recv) | 8-byte HMAC-SHA256 shared-key tag (`command_auth`) | RAM-only; observer-delivered / applied | `MSG_EVENT`, `MSG_COMMAND` |
 
 **Relay policy:**
@@ -70,10 +70,8 @@ Four behavioral tiers, each with its own crypto posture, reach, and lifetime:
 | `MSG_WISP_PALETTE` (0x26) | broadcast | one hop, relayed only when heard direct from the wisp, staggered | `WispGate` 32-slot ring + `wispRelay_` (shared with WISP_HELLO) |
 | `MSG_WISP_PAINT` (0x27) | broadcast | **no**, ignored on receive | n/a — **retired**, wisp no longer emits it; STATE carries per-lamp colors |
 | `MSG_WISP_STATE` (0x28) | broadcast | **no**, direct radio range only | `WispGate` 16-slot ring — sole wisp paint render path |
-| `MSG_OVERRIDE_COLORS` (0x21) | unicast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler |
-| `MSG_RESTORE_COLORS` (0x22) | unicast or broadcast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler; STATE-absence eases a lamp home |
+| 0x21, 0x22, 0x24 | n/a | **no**, unknown type | n/a — **retired** colour override, colour restore and brightness restore; reserved, never reuse (see Tier 3) |
 | `MSG_OVERRIDE_BRIGHTNESS` (0x23) | unicast | **no**, single-hop | `WispGate` 16-slot ring |
-| `MSG_RESTORE_BRIGHTNESS` (0x24) | unicast or broadcast | **no**, ignored on receive | n/a — **retired**, no sender, no lamp handler; the 60 s watchdog restores |
 | `MSG_EVENT` (0x30) | broadcast | **no**, single-hop nearby-only | `eventDedup_` 32-slot ring |
 | `MSG_COMMAND` (0x31) | broadcast (physical); addressedToUs filter on recv | **no** | `commandDedup_` 64-slot ring |
 | `MSG_COLOR_QUERY` (0x32) | broadcast (physical); addressedToUs filter on recv | **no** | n/a (single-hop) |
@@ -359,25 +357,7 @@ When a password is set, the wisp rejects plaintext (both `0x01`-prefixed and bar
 
 ### Tier 3: Transient overrides
 
-All four override/restore messages share the same prefix through `sourceKind` (bytes 0..19). A lamp handles only `MSG_OVERRIDE_BRIGHTNESS`; the other three have no sender and no lamp handler, and their layouts stay here as the wire record. `fadeDurationMs` follows at offset 20: **4 LE bytes** for `MSG_OVERRIDE_COLORS`, **2 LE bytes** for the other three. Only the tail after the fade differs.
-
-**`MSG_OVERRIDE_COLORS` (0x21)**, **retired** as the wisp paint path (wisp paint is now declared in `MSG_WISP_STATE`); no sender, and lamps ignore it. Push transient colors onto a renderable surface.
-```
-header(6) + sourceMac(6) + targetMac(6) +
-surface(1) + sourceKind(1) + fadeDurationMs(4 LE) +
-numColors(1) + colors[numColors × 4 RGBW]
-= 25 + 4N bytes (= 33 for N=2)
-
-surface:        0x01 Base, 0x02 Shade, 0x03 BaseAndShade
-sourceKind:     0x01 Wisp, 0x10+ user-defined
-fadeDurationMs: u32 LE. 0 = instant snap; otherwise lamp-side
-                duration-controlled fade via ConfiguratorBehavior.
-                Range up to ~1hr (3,600,000 ms) for wisp color-drift fades.
-numColors:      1..8 (kMaxOverrideColorsPerFrame, single source of truth)
-
-surface = 0x03 (BaseAndShade) carries TWO RGBW colors in a single frame:
-colors[0] → base, colors[1] → shade.
-```
+Types 0x21 (colour override), 0x22 (colour restore) and 0x24 (brightness restore) are retired and have no constant in `MsgType`: no firmware sends them, and a lamp treats them as any unknown type, neither acting on nor relaying them (`test_types_outside_the_gate_pass` pins the gate's side). Older firmware in the field may still send them, so the numbers stay reserved and must not be reused. Wisp paint is declared in `MSG_WISP_STATE`; STATE-absence eases a lamp home, and the 60 s watchdog ends a brightness dim.
 
 **Paint hold (STATE-driven)**: the wisp sends no per-lamp paint unicast and
 runs no per-lamp keep-alive, and it retries no unicast that FAILs. The space-dim
@@ -396,19 +376,6 @@ continuously. A lamp that doesn't, and one whose record misses a partial frame
 with no fade running, eases to each frame's colors with its own short ease, so
 the fade reaches it in steps of one STATE frame (2 s).
 
-**`MSG_RESTORE_COLORS` (0x22)**, **retired** (STATE-absence eases a lamp home); no sender, and lamps ignore it. Drop colors override, restore baseline.
-```
-header(6) + sourceMac(6) + targetMac(6) +
-surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
-= 22 bytes
-
-surface is Base/Shade/BaseAndShade (0x01/0x02/0x03); any other value,
-0xFF included, is rejected by the parser. The wisp restores with
-BaseAndShade (0x03).
-targetMac == FF:FF:FF:FF:FF:FF means "restore on every lamp"
-sourceKind == 0xFF (OverrideSource::Any) means "restore from any source"
-```
-
 **`MSG_OVERRIDE_BRIGHTNESS` (0x23)**, Push a transient relative-brightness factor 0..100.
 ```
 header(6) + sourceMac(6) + targetMac(6) +
@@ -423,17 +390,10 @@ surface is Base/Shade/BaseAndShade (0x01/0x02/0x03); any other value,
 
 Source-gate: a lamp accepts a brightness override only from the wisp that currently claims it (fresh `MSG_WISP_CLAIM` in the display slot). The wisp broadcasts claims every other 2 s presence tick (~4 s) in every source mode incl Off, so the gate holds even when the wisp paints no colors. On a keyed lamp both the CLAIM and the dim must carry a valid command-key tag, so firmware built without the key cannot dim it; a keyless lamp takes any sender's word. The wisp re-asserts brightness by walking its claimed lamps with unicast `MSG_OVERRIDE_BRIGHTNESS` on a cadence under the 60 s override watchdog, plus an immediate walk when the operator moves the slider.
 
-**`MSG_RESTORE_BRIGHTNESS` (0x24)**, **retired**: no sender, and lamps ignore it; the brightness watchdog restores. Drop brightness override.
-```
-header(6) + sourceMac(6) + targetMac(6) +
-surface(1) + sourceKind(1) + fadeDurationMs(2 LE)
-= 22 bytes
-```
-
 **Fade behavior on receivers:**
 - Fade happens in `ConfiguratorBehavior::draw` (single source of truth for per-pixel interpolation). Override modules set the target colors + `fadeDurationMs` once at apply-time.
 - Mid-fade interrupt: a new OVERRIDE arriving during an in-flight fade snapshots the current interpolated buffer as the new "from", smooth handoff, no visual jerk.
-- Watchdog auto-restore uses a sensible default fade (~1 s) since no sender supplied one. The colour `ColorOverride` watchdog is inert now that wisp colour rides `MSG_WISP_STATE` (no `MSG_OVERRIDE_COLORS` sender); STATE freshness is the paint hold. The brightness watchdog stays its own separate 60 s constant (`brightness_override.hpp`) — its 40 s unicast re-assert walk keeps it well inside that window.
+- Watchdog auto-restore uses a sensible default fade (~1 s) since no sender supplied one. The colour `ColorOverride` watchdog is inert now that wisp colour rides `MSG_WISP_STATE` (no colour override message); STATE freshness is the paint hold. The brightness watchdog stays its own separate 60 s constant (`brightness_override.hpp`) — its 40 s unicast re-assert walk keeps it well inside that window.
 - Brightness uses a change-driven callback: `BrightnessOverride::tick` invokes the registered callback only when the integer-rounded value actually changes, no per-frame `setBrightness` regression.
 
 ### Tier 4: Expression announce

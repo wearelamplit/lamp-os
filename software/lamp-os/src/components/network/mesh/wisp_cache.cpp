@@ -181,19 +181,6 @@ void LampRoster::cacheWispPalette(const uint8_t mac[6],
   xSemaphoreGive(mutex_);
 }
 
-void LampRoster::cacheWispMacFromPaint(const uint8_t mac[6]) {
-  // 2 ms matches getWispStatusReadJson's bounded take so a BLE read on
-  // Core 0 doesn't starve behind this Core 1 paint update.
-  if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(2)) != pdTRUE) {
-    return;
-  }
-  // Display slot only when empty or stale: being painted must not evict a
-  // fresh display wisp, but the first BLE wispStatus read should still be
-  // non-empty when paint arrives before any hello.
-  admitWispLocked(mac, millis());
-  xSemaphoreGive(mutex_);
-}
-
 bool LampRoster::isClaimingWisp(const uint8_t mac[6], uint32_t nowMs) {
   if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(2)) != pdTRUE) {
     return false;

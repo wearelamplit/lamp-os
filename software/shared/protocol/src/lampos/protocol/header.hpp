@@ -120,10 +120,12 @@ enum MsgType : uint8_t {
   MSG_CONTROL_OP          = 0x03,
   // --- Wisp + transient overrides + events ---
   MSG_WISP_HELLO          = 0x20,  // wisp presence beacon
-  MSG_OVERRIDE_COLORS     = 0x21,
-  MSG_RESTORE_COLORS      = 0x22,
+  // 0x21 (colour override) and 0x22 (colour restore) are retired. Never
+  // reuse them: older firmware in the field may still send them. Lamps treat
+  // them as unknown types.
   MSG_OVERRIDE_BRIGHTNESS = 0x23,
-  MSG_RESTORE_BRIGHTNESS  = 0x24,
+  // 0x24 (brightness restore) is retired the same way.
+
   // Wisp claim broadcast. Carries `[(lampMac, rssi)]` entries for lamps
   // the sending wisp currently claims, at the RSSI the wisp hears each
   // lamp. No gossip relay; direct radio range only. Peer wisps use it for

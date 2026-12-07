@@ -389,12 +389,6 @@ class LampRoster {
   // `outCap` drops.
   size_t buildWispClaimsBlob(uint8_t* out, size_t outCap, uint32_t nowMs);
 
-  // Record the source of an addressed wisp OVERRIDE_COLORS frame and assert
-  // display presence when the slot is empty or stale so the first BLE
-  // wispStatus read is non-empty. 2 ms bounded take: CHAR_WISP_STATUS reads
-  // on Core 0 share this mutex.
-  void cacheWispMacFromPaint(const uint8_t mac[6]);
-
   // True when `mac` is the wisp currently claiming this lamp (the fresh
   // display-slot wisp). Gates brightness overrides in every source mode.
   // 2 ms bounded take; false on timeout so the frame drops.

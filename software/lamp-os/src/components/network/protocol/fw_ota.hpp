@@ -12,7 +12,7 @@ namespace lamp_protocol {
 // MSG_FW_* OTA firmware-distribution family (msgType 0x40..0x45).
 //
 // All MSG_FW_* messages carry sourceMac(6) + targetMac(6) right after the
-// 6-byte header, the same ordering as MSG_OVERRIDE_COLORS. The MSG_FW_*
+// 6-byte header, the same ordering as MSG_OVERRIDE_BRIGHTNESS. The MSG_FW_*
 // family is single-hop unicast (addressedToUs filter on the lamp side; no
 // gossip relay), unlike HELLO/CONTROL_OP/WISP_HELLO/EVENT which gossip-relay.
 //

@@ -46,7 +46,8 @@ Changed; the commits hold the detail.
   wisp: reflash the wisp with `npm run wisp:flash:release` before updating
   the lamps.
 - **Lamps ignore the retired colour override, colour restore and brightness
-  restore messages.** No firmware sends them: the wisp paints through its
+  restore messages**, as they ignore any message type they don't know, and
+  don't pass them on. No firmware sends them: the wisp paints through its
   state broadcast, and a lamp's 60 s watchdog ends a brightness dim.
 - **The app adds up to 8 colours to a wisp's Manual palette**, down from 16.
   A wisp already holding more keeps them, and the app shows and saves them

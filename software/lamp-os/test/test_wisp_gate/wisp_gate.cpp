@@ -193,17 +193,19 @@ void test_tag_covers_every_preceding_byte() {
   }
 }
 
+// The retired 0x21, 0x22 and 0x24 pass ungated with no relay, as an
+// unassigned type (0x2F) does.
 void test_types_outside_the_gate_pass() {
   ca::loadKeyForTest(kKey);
   const uint8_t types[] = {lp::MSG_HELLO, lp::MSG_COMMAND, lp::MSG_EVENT,
-                           lp::MSG_OVERRIDE_COLORS, lp::MSG_RESTORE_COLORS,
-                           lp::MSG_RESTORE_BRIGHTNESS, lp::MSG_WISP_PAINT};
+                           lp::MSG_WISP_PAINT, 0x21, 0x22, 0x24, 0x2F};
   uint8_t buf[32] = {'L', 'M', lp::PROTOCOL_VERSION_EMIT};
   for (uint8_t type : types) {
     WispGate g;
     buf[3] = type;
     const WispVerdict v = g.admit(type, kWisp, buf, sizeof(buf), 1000);
     assertAction(WispAction::Pass, v);
+    assertRelay(WispRelay::None, v);
     TEST_ASSERT_EQUAL_size_t(sizeof(buf), v.bodyLen);
   }
 }
