@@ -55,8 +55,11 @@ keyAlias=upload
 keyPassword=<key password>
 ```
 
-`storeFile` takes an absolute path or one starting `~/`. Build the bundle from
-the repo root:
+`storeFile` takes an absolute path or one starting `~/`. The build also needs
+the Android SDK Command-line Tools (Android Studio > Settings > Languages &
+Frameworks > Android SDK > SDK Tools): without them Flutter writes the bundle
+but stops with "failed to strip debug symbols". Build the bundle from the repo
+root:
 
 ```bash
 npm run app:bundle
