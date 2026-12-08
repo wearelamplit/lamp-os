@@ -538,15 +538,16 @@ echo "$@" > "$WRAPPER_LOG"
             (app / "android").mkdir()
             env = {k: v for k, v in os.environ.items() if k != "REBUILD"}
             env["STUB_AAB"] = ""
-            if signer:
-                built = d / "built.aab"
-                with zipfile.ZipFile(built, "w") as z:
+            def aab(path, signer):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(path, "w") as z:
                     z.writestr("base/manifest/AndroidManifest.xml", "")
                     z.writestr(f"META-INF/{signer}.RSA", "")
-                env["STUB_AAB"] = str(built)
+            if signer:
+                aab(d / "built.aab", signer)
+                env["STUB_AAB"] = str(d / "built.aab")
             if stale:
-                (d / self.AAB).parent.mkdir(parents=True)
-                (d / self.AAB).write_text("old")
+                aab(d / self.AAB, "UPLOAD")
             shutil.copy(self.SCRIPT, app / "scripts")
             stub = app / "scripts/flutter-with-commit.sh"
             stub.write_text(self.WRAPPER_STUB)
@@ -585,6 +586,8 @@ echo "$@" > "$WRAPPER_LOG"
     def test_version_code_packs_major_minor_patch_and_rebuild(self):
         self.assertBuilds("1.3.10\n", None, "1.3.10", 1031000)
         self.assertBuilds(" 1.3.10 \r\n", None, "1.3.10", 1031000)
+        self.assertBuilds("\n1.3.10\n\n", None, "1.3.10", 1031000)
+        self.assertBuilds("\r\n1.3.10\r\n", None, "1.3.10", 1031000)
         self.assertBuilds("1.3.10", "7", "1.3.10", 1031007)
         self.assertBuilds("2.0.0", "0", "2.0.0", 2000000)
         self.assertBuilds("1.99.99", "99", "1.99.99", 1999999)

@@ -8,7 +8,7 @@ set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "app:bundle: $*" >&2; exit 1; }
 
-name=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$app/../../VERSION")
+name=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$app/../../VERSION")
 [[ $name =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
   die "VERSION '$name' is not MAJOR.MINOR.PATCH (whole numbers, no leading zeros)"
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
