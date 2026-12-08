@@ -8,7 +8,11 @@ set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "app:bundle: $*" >&2; exit 1; }
 
-name=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$app/../../VERSION")
+version_file=$app/../../VERSION
+[ -f "$version_file" ] && [ -r "$version_file" ] || die "VERSION is missing or unreadable at the repo root"
+# macOS sed aborts on a NUL byte, so refuse one before sed reads the file.
+tr -d '\000' <"$version_file" | cmp -s - "$version_file" || die "VERSION holds a NUL byte"
+name=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$version_file")
 [[ $name =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
   die "VERSION '$name' is not MAJOR.MINOR.PATCH (whole numbers, no leading zeros)"
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
@@ -27,7 +31,8 @@ aab="$app/build/app/outputs/bundle/release/app-release.aab"
 rm -f "$aab"
 ./scripts/flutter-with-commit.sh build appbundle --release --build-name="$name" --build-number="$code"
 [ -f "$aab" ] || die "flutter finished but $aab is missing"
-# jarsigner names the signature after the key alias; the debug key's is androiddebugkey.
+# AGP signs with apksig, which names META-INF/<NAME>.* after the key alias upper-cased
+# and cut to 8 characters: the debug key androiddebugkey gives ANDROIDD.
 entries=$(unzip -Z1 "$aab")
 [[ $entries != *META-INF/ANDROIDD.* ]] || die "$aab is signed with the debug key, which Play rejects; check android/key.properties"
 echo "bundle:      $aab"

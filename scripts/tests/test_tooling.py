@@ -552,7 +552,8 @@ echo "$@" > "$WRAPPER_LOG"
             stub = app / "scripts/flutter-with-commit.sh"
             stub.write_text(self.WRAPPER_STUB)
             stub.chmod(0o755)
-            (d / "VERSION").write_text(version)
+            if version is not None:
+                (d / "VERSION").write_text(version)
             if key:
                 (app / "android/key.properties").write_text("storeFile=x\n")
             log = d / "wrapper.log"
@@ -601,6 +602,10 @@ echo "$@" > "$WRAPPER_LOG"
         for v in ("1.3", "1.3.10.1", "1.3.x", "v1.3.10", "1.03.10", "", "1.-3.10", "1. 3.10", "1.3 .10",
                   "1.3.10\n1.3.11"):
             self.assertRefuses(v, says="MAJOR.MINOR.PATCH")
+
+    def test_refuses_a_missing_or_binary_version_file(self):
+        self.assertRefuses(None, says="app:bundle: VERSION is missing")
+        self.assertRefuses("1.3.10\x00\n", says="app:bundle: VERSION holds a NUL byte")
 
     def test_refuses_a_version_out_of_range(self):
         for v in ("1.100.0", "1.3.100", "2100.0.0", "10000.0.0", "18446744073709551616.0.1"):
