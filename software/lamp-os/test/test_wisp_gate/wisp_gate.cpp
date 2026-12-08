@@ -12,7 +12,13 @@
 #include <cstring>
 #include <initializer_list>
 
-#include <sanitizer/allocator_interface.h>
+// Declared here, not from <sanitizer/allocator_interface.h>: GCC's sanitizer
+// headers (CI's Linux runner) lack that file, while its ASan runtime still
+// exports the function. The probe in test_admit_allocates_nothing fails if
+// the hook never fires.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(
+    void (*malloc_hook)(const volatile void*, size_t),
+    void (*free_hook)(const volatile void*));
 
 #include <lampos/command_auth.hpp>
 #include <lampos/protocol/control_op.hpp>
