@@ -1,6 +1,6 @@
 """Static and stubbed checks for release workflows, the release-flash cache, build cache config and docs.
 Run: python3 -m unittest discover -s scripts/tests"""
-import configparser, json, os, re, shutil, signal, stat, subprocess, tempfile, time, unittest
+import configparser, json, os, re, shutil, signal, stat, subprocess, tempfile, time, unittest, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -526,15 +526,27 @@ class PlayBundle(unittest.TestCase):
     SCRIPT = ROOT / "software/lamp-app-flutter/scripts/play-bundle.sh"
     WRAPPER_STUB = """#!/bin/sh
 echo "$@" > "$WRAPPER_LOG"
-mkdir -p build/app/outputs/bundle/release && : > build/app/outputs/bundle/release/app-release.aab
+[ -z "$STUB_AAB" ] || { mkdir -p build/app/outputs/bundle/release && cp "$STUB_AAB" build/app/outputs/bundle/release/app-release.aab; }
 """
+    AAB = "software/lamp-app-flutter/build/app/outputs/bundle/release/app-release.aab"
 
-    def bundle(self, version, rebuild=None, key=True):
+    def bundle(self, version, rebuild=None, key=True, signer="UPLOAD", stale=False):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             app = d / "software/lamp-app-flutter"
             (app / "scripts").mkdir(parents=True)
             (app / "android").mkdir()
+            env = {k: v for k, v in os.environ.items() if k != "REBUILD"}
+            env["STUB_AAB"] = ""
+            if signer:
+                built = d / "built.aab"
+                with zipfile.ZipFile(built, "w") as z:
+                    z.writestr("base/manifest/AndroidManifest.xml", "")
+                    z.writestr(f"META-INF/{signer}.RSA", "")
+                env["STUB_AAB"] = str(built)
+            if stale:
+                (d / self.AAB).parent.mkdir(parents=True)
+                (d / self.AAB).write_text("old")
             shutil.copy(self.SCRIPT, app / "scripts")
             stub = app / "scripts/flutter-with-commit.sh"
             stub.write_text(self.WRAPPER_STUB)
@@ -543,7 +555,6 @@ mkdir -p build/app/outputs/bundle/release && : > build/app/outputs/bundle/releas
             if key:
                 (app / "android/key.properties").write_text("storeFile=x\n")
             log = d / "wrapper.log"
-            env = {k: v for k, v in os.environ.items() if k != "REBUILD"}
             env["WRAPPER_LOG"] = str(log)
             if rebuild is not None:
                 env["REBUILD"] = rebuild
@@ -564,8 +575,16 @@ mkdir -p build/app/outputs/bundle/release && : > build/app/outputs/bundle/releas
         self.assertIsNone(args, "flutter ran despite the refusal")
         self.assertIn(says, r.stderr)
 
+    def assertRejectsBuild(self, says, **kw):
+        r, args = self.bundle("1.3.10", **kw)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIsNotNone(args, "flutter never ran")
+        self.assertIn(says, r.stderr)
+        self.assertNotIn("versionCode:", r.stdout)
+
     def test_version_code_packs_major_minor_patch_and_rebuild(self):
         self.assertBuilds("1.3.10\n", None, "1.3.10", 1031000)
+        self.assertBuilds(" 1.3.10 \r\n", None, "1.3.10", 1031000)
         self.assertBuilds("1.3.10", "7", "1.3.10", 1031007)
         self.assertBuilds("2.0.0", "0", "2.0.0", 2000000)
         self.assertBuilds("1.99.99", "99", "1.99.99", 1999999)
@@ -576,16 +595,26 @@ mkdir -p build/app/outputs/bundle/release && : > build/app/outputs/bundle/releas
         self.assertRefuses("1.3.10", key=False, says="key.properties")
 
     def test_refuses_a_version_that_does_not_parse(self):
-        for v in ("1.3", "1.3.10.1", "1.3.x", "v1.3.10", "1.03.10", "", "1.-3.10"):
+        for v in ("1.3", "1.3.10.1", "1.3.x", "v1.3.10", "1.03.10", "", "1.-3.10", "1. 3.10", "1.3 .10",
+                  "1.3.10\n1.3.11"):
             self.assertRefuses(v, says="MAJOR.MINOR.PATCH")
 
     def test_refuses_a_version_out_of_range(self):
-        for v in ("1.100.0", "1.3.100", "2100.0.0"):
+        for v in ("1.100.0", "1.3.100", "2100.0.0", "10000.0.0", "99999999999999999999.0.0"):
             self.assertRefuses(v, says="out of range")
 
     def test_refuses_rebuild_out_of_range(self):
         for rb in ("100", "-1", "abc", "07", "1.5", " 3"):
             self.assertRefuses("1.3.10", rebuild=rb, says="REBUILD")
+
+    def test_refuses_when_flutter_writes_no_bundle(self):
+        self.assertRejectsBuild("is missing", signer=None)
+
+    def test_a_stale_bundle_does_not_pass_for_a_new_one(self):
+        self.assertRejectsBuild("is missing", signer=None, stale=True)
+
+    def test_refuses_a_debug_signed_bundle(self):
+        self.assertRejectsBuild("debug key", signer="ANDROIDD")
 
     def test_refuses_a_zero_version_code(self):
         self.assertRefuses("0.0.0", says="version code is 0")

@@ -6,9 +6,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Upload-key signing for Play, from android/key.properties (gitignored). Without
-// the file, release builds sign with the debug key so `flutter run --release`
-// works; npm run app:bundle refuses to build without it.
+// Release builds fall back to the debug key so `flutter run --release` works
+// without key.properties; npm run app:bundle refuses to build without it.
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
@@ -27,7 +26,7 @@ android {
     }
 
     defaultConfig {
-        // The Play listing is keyed to this id: it can never change after the first upload.
+        // Play keys the listing to this id, so it can never change after the first upload.
         applicationId = "ca.lamplit.lamp"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

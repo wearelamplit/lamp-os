@@ -36,13 +36,13 @@ never change after the first upload.
 Once per machine, create the upload key, outside the repo:
 
 ```bash
-keytool -genkey -v -keystore ~/.lamp-app-upload-keystore.jks \
+"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool" \
+  -genkey -v -keystore ~/.lamp-app-upload-keystore.jks \
   -keyalg RSA -keysize 2048 -validity 10000 -alias upload
 ```
 
-`keytool` ships with Android Studio's JDK
-(`/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool` on a
-Mac). Back up the keystore and its passwords: every later upload must be signed
+That is the `keytool` in Android Studio's JDK on a Mac; a Mac without its own
+JDK has only a stub `keytool` that can't run. Back up the keystore and its passwords: every later upload must be signed
 with this key.
 
 Then create `android/key.properties` (gitignored, as are `*.jks` and
@@ -76,7 +76,9 @@ REBUILD=1 npm run app:bundle
 ```
 
 `app:bundle` refuses to run without `android/key.properties`, when `VERSION`
-isn't `MAJOR.MINOR.PATCH`, when `MINOR` or `PATCH` is over 99, or when
-`REBUILD` is outside 0 to 99. Without `key.properties`, other release builds
+isn't `MAJOR.MINOR.PATCH`, when `MAJOR` is over 2099 or `MINOR` or `PATCH` over
+99 (Play caps the version code at 2100000000), when `REBUILD` is outside 0 to
+99, or when the version code would be 0. After the build it refuses a bundle
+signed with the debug key. Without `key.properties`, other release builds
 (`flutter run --release`) still build, signed with the debug key, which Play
 rejects.
