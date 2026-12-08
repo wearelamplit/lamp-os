@@ -11,8 +11,8 @@ die() { echo "app:bundle: $*" >&2; exit 1; }
 version_file=$app/../../VERSION
 [ -f "$version_file" ] && [ -r "$version_file" ] || die "VERSION is missing or unreadable at the repo root"
 # macOS sed aborts on a NUL byte, so refuse one before sed reads the file.
-tr -d '\000' <"$version_file" | cmp -s - "$version_file" || die "VERSION holds a NUL byte"
-name=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$version_file")
+LC_ALL=C tr -d '\000' <"$version_file" | cmp -s - "$version_file" || die "VERSION holds a NUL byte"
+name=$(LC_ALL=C sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$version_file")
 [[ $name =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
   die "VERSION '$name' is not MAJOR.MINOR.PATCH (whole numbers, no leading zeros)"
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}

@@ -552,7 +552,9 @@ echo "$@" > "$WRAPPER_LOG"
             stub = app / "scripts/flutter-with-commit.sh"
             stub.write_text(self.WRAPPER_STUB)
             stub.chmod(0o755)
-            if version is not None:
+            if isinstance(version, bytes):
+                (d / "VERSION").write_bytes(version)
+            elif version is not None:
                 (d / "VERSION").write_text(version)
             if key:
                 (app / "android/key.properties").write_text("storeFile=x\n")
@@ -560,7 +562,7 @@ echo "$@" > "$WRAPPER_LOG"
             env["WRAPPER_LOG"] = str(log)
             if rebuild is not None:
                 env["REBUILD"] = rebuild
-            r = subprocess.run(["bash", str(app / "scripts/play-bundle.sh")], capture_output=True, text=True, env=env)
+            r = subprocess.run(["bash", str(app / "scripts/play-bundle.sh")], capture_output=True, text=True, errors="replace", env=env)
             return r, (log.read_text().strip() if log.exists() else None)
 
     def assertBuilds(self, version, rebuild, name, code):
@@ -602,6 +604,7 @@ echo "$@" > "$WRAPPER_LOG"
         for v in ("1.3", "1.3.10.1", "1.3.x", "v1.3.10", "1.03.10", "", "1.-3.10", "1. 3.10", "1.3 .10",
                   "1.3.10\n1.3.11"):
             self.assertRefuses(v, says="MAJOR.MINOR.PATCH")
+        self.assertRefuses(b"1.3.10\xe9\n", says="MAJOR.MINOR.PATCH")
 
     def test_refuses_a_missing_or_binary_version_file(self):
         self.assertRefuses(None, says="app:bundle: VERSION is missing")
