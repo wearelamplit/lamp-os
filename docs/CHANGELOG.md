@@ -50,6 +50,11 @@ Changed; the commits hold the detail.
   restore messages**, as they ignore any message type they don't know, and
   don't pass them on. No firmware sends them: the wisp paints through its
   state broadcast, and a lamp's 60 s watchdog ends a brightness dim.
+- **Signed lamp and wisp firmware carries a second signature** over the
+  image's kind, channel, version, length and contents, in a 68-byte block
+  ahead of the existing signature footer. Wisp images carry the
+  lamp-firmware kind. Lamps of every version check, install and pass on
+  these images as before.
 - **The app adds up to 8 colours to a wisp's Manual palette**, down from 16.
   A wisp already holding more keeps them, and the app shows and saves them
   all; it only stops adding past 8. The wisp still holds 16.

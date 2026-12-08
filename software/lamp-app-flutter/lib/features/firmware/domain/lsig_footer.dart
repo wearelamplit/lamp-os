@@ -2,7 +2,7 @@
 // software/lamp-os/src/components/firmware/firmware_signature.hpp and
 // scripts/sign_firmware.py.
 //
-// The lamp's signed firmware = firmware.bin || LSIG_FOOTER(96).
+// The lamp's signed firmware = firmware.bin || DSIG(68) || LSIG_FOOTER(96).
 // The footer is appended at sign time and stripped + verified at OTA
 // receive time. The app verifies the footer LOCALLY before pushing the
 // binary to a lamp. A corrupt copy is dropped without burning the
