@@ -600,7 +600,7 @@ echo "$@" > "$WRAPPER_LOG"
             self.assertRefuses(v, says="MAJOR.MINOR.PATCH")
 
     def test_refuses_a_version_out_of_range(self):
-        for v in ("1.100.0", "1.3.100", "2100.0.0", "10000.0.0", "99999999999999999999.0.0"):
+        for v in ("1.100.0", "1.3.100", "2100.0.0", "10000.0.0", "18446744073709551616.0.1"):
             self.assertRefuses(v, says="out of range")
 
     def test_refuses_rebuild_out_of_range(self):
