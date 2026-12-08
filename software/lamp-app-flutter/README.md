@@ -27,3 +27,53 @@ dart run build_runner build --delete-conflicting-outputs
 ```
 
 (Or `watch` instead of `build` for continuous regeneration.)
+
+## Publishing to Play internal testing
+
+The Android app ID is `ca.lamplit.lamp`. Play keys the listing to it, so it can
+never change after the first upload.
+
+Once per machine, create the upload key, outside the repo:
+
+```bash
+keytool -genkey -v -keystore ~/.lamp-app-upload-keystore.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+
+`keytool` ships with Android Studio's JDK
+(`/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool` on a
+Mac). Back up the keystore and its passwords: every later upload must be signed
+with this key.
+
+Then create `android/key.properties` (gitignored, as are `*.jks` and
+`*.keystore`):
+
+```properties
+storeFile=~/.lamp-app-upload-keystore.jks
+storePassword=<keystore password>
+keyAlias=upload
+keyPassword=<key password>
+```
+
+`storeFile` takes an absolute path or one starting `~/`. Build the bundle from
+the repo root:
+
+```bash
+npm run app:bundle
+```
+
+It prints the `.aab` path, the version name and the version code. Upload that
+file under Testing > Internal testing in the Play Console. The version name is
+the root `VERSION`; the version code is `MAJOR*1000000 + MINOR*10000 +
+PATCH*100 + REBUILD`, so `1.3.10` is `1031000`. Play takes each version code
+once: to upload again without a new `VERSION`, raise `REBUILD` (0 to 99):
+
+```bash
+REBUILD=1 npm run app:bundle
+```
+
+`app:bundle` refuses to run without `android/key.properties`, when `VERSION`
+isn't `MAJOR.MINOR.PATCH`, when `MINOR` or `PATCH` is over 99, or when
+`REBUILD` is outside 0 to 99. Without `key.properties`, other release builds
+(`flutter run --release`) still build, signed with the debug key, which Play
+rejects.
