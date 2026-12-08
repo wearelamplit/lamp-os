@@ -7,6 +7,20 @@ Changed; the commits hold the detail.
 
 ## Unreleased
 
+### Fixed
+- **The Android app downloads firmware in release builds.** Release builds
+  lacked the internet permission, so only debug builds could fetch firmware
+  from GitHub.
+
+### Changed
+- **The Android app's ID is `ca.lamplit.lamp`**, the ID it will carry on
+  Google Play, from `ca.lamplit.lamp_app`. The next `npm run app:install`
+  adds it as a second Lamp app beside the old one, without the old one's
+  saved lamps; uninstall the old one once you've moved over.
+  `npm run app:bundle` builds the Play upload; see the app README.
+
+## 1.3.10
+
 ### Added
 - **The wisp runs on a Waveshare ESP32-S3-ETH**, with Ethernet on the board:
   `npm run wisp:build:s3eth` and `npm run wisp:flash:s3eth` (dev builds,
@@ -26,9 +40,6 @@ Changed; the commits hold the detail.
   68 s at 100 lamps, from 50 s). Needs the wisp reflashed.
 
 ### Fixed
-- **The Android app downloads firmware in release builds.** Release builds
-  lacked the internet permission, so only debug builds could fetch firmware
-  from GitHub.
 - **The wisp's own-address filter for control ops holds across two cores**
   (the S3's ESP-NOW receive runs on the other core from the loop), and its
   WiFi event hand-off orders the connect channel before the connect sequence.
@@ -40,11 +51,6 @@ Changed; the commits hold the detail.
   file the check does not cover now fails the check.
 
 ### Changed
-- **The Android app's ID is `ca.lamplit.lamp`**, the ID it will carry on
-  Google Play, from `ca.lamplit.lamp_app`. The next `npm run app:install`
-  adds it as a second Lamp app beside the old one, without the old one's
-  saved lamps; uninstall the old one once you've moved over.
-  `npm run app:bundle` builds the Play upload; see the app README.
 - **Lamps with the command key act only on a signed wisp.** A release lamp
   paints, dims, takes claims, palettes and status only from a wisp whose
   messages carry a valid tag, so a wisp built without the key can no longer
