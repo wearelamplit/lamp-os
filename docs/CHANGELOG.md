@@ -5,7 +5,7 @@ add an entry here in the **same change** that bumps it. Entries describe what's
 new for someone upgrading, one short bullet per change, grouped Added / Fixed /
 Changed; the commits hold the detail.
 
-## Unreleased
+## 1.3.10
 
 ### Added
 - **The wisp runs on a Waveshare ESP32-S3-ETH**, with Ethernet on the board:
