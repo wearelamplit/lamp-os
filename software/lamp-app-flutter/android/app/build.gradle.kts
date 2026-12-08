@@ -39,7 +39,9 @@ android {
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
             create("release") {
-                storeFile = file(keystoreProperty("storeFile").replaceFirst(Regex("^~"), System.getProperty("user.home")))
+                storeFile = keystoreProperty("storeFile").let {
+                    if (it.startsWith("~/")) File(System.getProperty("user.home"), it.substring(2)) else file(it)
+                }
                 storePassword = keystoreProperty("storePassword")
                 keyAlias = keystoreProperty("keyAlias")
                 keyPassword = keystoreProperty("keyPassword")
