@@ -35,8 +35,7 @@ struct MeshMix {
     switch (msgType) {
       case lamp_protocol::MSG_HELLO:           return kHello;
       case lamp_protocol::MSG_WISP_HELLO:      return kWispHello;
-      case lamp_protocol::MSG_WISP_PAINT:
-      case lamp_protocol::MSG_OVERRIDE_COLORS: return kPaint;
+      case lamp_protocol::MSG_WISP_PAINT:      return kPaint;
       case lamp_protocol::MSG_CONTROL_OP:      return kControl;
       case lamp_protocol::MSG_EVENT:           return kEvent;
       case lamp_protocol::MSG_WISP_CLAIM:      return kClaim;

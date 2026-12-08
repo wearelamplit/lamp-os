@@ -28,22 +28,23 @@ Every ~10 s per wisp, a dev build (`LAMP_DEBUG`) prints:
 - `loss` — `100 * missed / (recv + missed)`, cumulative.
 - `maxgap` — longest span between two consecutive hellos since the last
   printed line, then reset. This is the field that matters for the drop bug:
-  the colour-override watchdog (`kPaintWatchdogMs`, `color_override.hpp`) trips
-  at 60-100 s of silence. `maxgap` climbing into the tens of seconds means a
-  drop is close; a `maxgap` that clears the watchdog means one already
-  happened between reads.
+  the paint hold (`Compositor::kWispStateFreshMs`, `compositor.hpp`) lets a
+  lamp's paint go 60 s after its last `WISP_STATE`, which the wisp sends on
+  the same 2 s cadence, so `maxgap` stands in for STATE holes. `maxgap`
+  climbing into the tens of seconds means a drop is close; a `maxgap` that
+  clears the paint hold means one already happened between reads.
 
 ## Reading it
 
-- `loss` in the low single digits with `maxgap` well under the watchdog:
+- `loss` in the low single digits with `maxgap` well under the paint hold:
   normal RF jitter, not the bug.
-- `maxgap` repeatedly approaching the watchdog window: broadcast holes are
+- `maxgap` repeatedly approaching the paint hold: broadcast holes are
   real and long enough to matter, independent of `loss`% (a handful of long
-  holes can carry a low overall `loss`% and still trip the watchdog).
+  holes can carry a low overall `loss`% and still outlast the paint hold).
 
 ## Lamp-side scan is uniform continuous
 
 The lamp runs a single low-duty (1.5%) BLE scan with no periodic high-duty
 burst, so there is no lamp-side scan-burst A/B: a `maxgap` that clears the
-watchdog points at C6 wisp-side TX/RX starvation or general RF conditions,
+paint hold points at C6 wisp-side TX/RX starvation or general RF conditions,
 not a lamp scan burst.

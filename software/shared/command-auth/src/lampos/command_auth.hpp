@@ -52,6 +52,16 @@ size_t appendTag(uint8_t* buf, size_t bodyLen, size_t bufCap);
 // builds return true only on a constant-time match.
 bool verify(const uint8_t* body, size_t bodyLen, const uint8_t* tag);
 
+// The verdict on a frame whose last TAG_SIZE bytes are its tag. A keyless
+// build verifies every frame and keeps its whole length as the body. A keyed
+// build verifies a frame only when the tag matches every byte before it, and
+// then the body excludes the tag; an unverified frame keeps its whole length.
+struct TaggedFrame {
+  bool verified;
+  size_t bodyLen;
+};
+TaggedFrame checkTaggedFrame(const uint8_t* frame, size_t len);
+
 // Test seam: a native test can't exercise keyed and keyless paths from one
 // compile-time LAMP_COMMAND_KEY_HEX, so load/clear the key at runtime.
 void loadKeyForTest(const uint8_t key[32]);

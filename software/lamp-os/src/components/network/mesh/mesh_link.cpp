@@ -122,7 +122,7 @@ bool MeshLink::sendControlOpUnicast(const uint8_t targetMac[6],
                                                  payload, payloadLen);
   if (!n) return false;
   const uint32_t nowMs = millis();
-  controlOpDedup_.record(myMac_, lamp_protocol::MSG_CONTROL_OP, seq, nowMs);
+  wispGate_.recordSentControlOp(myMac_, seq, nowMs);
   const bool ok = link_.send(targetMac, buf, n);
   controlOpUnicastResend_.enqueue(buf, n, nowMs, kResends, kResendGapMs);
   return ok;
@@ -297,6 +297,34 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
   meshMix_.countRx(msgType);
   reportMeshMix(uptimeMs());
 #endif
+  const WispVerdict wisp = wispGate_.admit(msgType, srcMac, data, len, nowMs);
+#ifdef LAMP_DEBUG
+  if (msgType == lamp_protocol::MSG_WISP_HELLO &&
+      wisp.action != WispAction::Drop) {
+    reportWispCoex(wisp.sourceMac, millis());
+  }
+#endif
+  if (wisp.action == WispAction::Drop ||
+      wisp.action == WispAction::Duplicate) {
+    return;
+  }
+  if (wisp.relay == WispRelay::Gossip) {
+    if (!controlRelay_.enqueue(data, len, msgType, wisp.sourceMac, wisp.seq,
+                               millis())) {
+      relay(data, len);
+    }
+  } else if (wisp.relay == WispRelay::OneHop) {
+    if (!wispRelay_.enqueue(data, len, msgType, wisp.sourceMac, wisp.seq,
+                            millis())) {
+      relay(data, len);
+    }
+  }
+  if (wisp.logIgnored) {
+    const uint8_t* m = wisp.sourceMac;
+    Serial.printf("[auth] wisp %02X:%02X:%02X:%02X:%02X:%02X ignored (no valid tag)\n",
+                  m[0], m[1], m[2], m[3], m[4], m[5]);
+  }
+  if (wisp.action == WispAction::RelayOnly) return;
   if (msgType == lamp_protocol::MSG_HELLO) {
     lamp_protocol::ParsedHello h;
     if (!lamp_protocol::parseHello(data, len, h)) return;
@@ -360,14 +388,7 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
     }
   } else if (msgType == lamp_protocol::MSG_CONTROL_OP) {
     lamp_protocol::ParsedControlOp op;
-    if (!lamp_protocol::parseControlOp(data, len, op)) return;
-    // Dedup by (sourceMac, seq) so a loop-relayed copy doesn't fire twice.
-    if (!controlOpDedup_.record(op.sourceMac, lamp_protocol::MSG_CONTROL_OP, op.seq, nowMs)) return;
-    // Rebroadcast for grid relay: extends mesh reach beyond direct radio
-    // range. CONTROL_OP is gossip-relayed whatever its target, after a stagger.
-    if (!controlRelay_.enqueue(data, len, msgType, op.sourceMac, op.seq, millis())) {
-      relay(data, len);
-    }
+    if (!lamp_protocol::parseControlOp(data, wisp.bodyLen, op)) return;
     // Apply locally when the target is this lamp or broadcast.
     static const uint8_t bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     const bool forUs = (std::memcmp(op.targetMac, myMac_, 6) == 0) ||
@@ -382,12 +403,11 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
       controlOpHandler_(op.payload, op.payloadLen, op.sourceMac);
     }
   } else if (msgType == lamp_protocol::MSG_WISP_HELLO) {
-    // Parse and dedup on the WiFi task; cacheWispHello runs on Core 1 via
-    // the pending slot so recv-task work stays bounded to memcpy + dedup.
+    // cacheWispHello runs on Core 1 via the pending slot so recv-task work
+    // stays bounded to memcpy.
     lamp_protocol::ParsedWispHello h;
-    if (!lamp_protocol::parseWispHello(data, len, h)) return;
+    if (!lamp_protocol::parseWispHello(data, wisp.bodyLen, h)) return;
 #ifdef LAMP_DEBUG
-    reportWispCoex(h.sourceMac, millis());
     static bool s_loggedWispMacs = false;
     if (!s_loggedWispMacs) {
       s_loggedWispMacs = true;
@@ -399,14 +419,6 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
                     (int)isDirectHello(srcMac, h.sourceMac));
     }
 #endif
-    if (!wispHelloDedup_.record(h.sourceMac, lamp_protocol::MSG_WISP_HELLO, h.seq, nowMs)) return;
-    // Single-hop relay: only a frame heard straight from the wisp propagates,
-    // so lamps behind a coex-dropped broadcast still converge on presence
-    // without a fleet-wide flood. A relayed copy (srcMac != sourceMac) stops.
-    if (isDirectHello(srcMac, h.sourceMac) &&
-        !wispRelay_.enqueue(data, len, msgType, h.sourceMac, h.seq, millis())) {
-      relay(data, len);
-    }
     PendingWispHello slot;
     std::memcpy(slot.sourceMac, h.sourceMac, 6);
     slot.wispVersion = h.wispVersion;
@@ -418,30 +430,14 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
     slot.carriedFwVersion = h.carriedFwVersion;
     postPendingWispHello(slot);
   } else if (msgType == lamp_protocol::MSG_WISP_CLAIM) {
-    // No relay: CLAIM relay was the dominant broadcast-load source.
-    // Dedup still runs to prevent repeat-fire on direct reception.
     lamp_protocol::ParsedWispClaim wc;
-    if (!lamp_protocol::parseWispClaim(data, len, wc)) return;
-    if (!wispClaimDedup_.record(wc.sourceMac,
-                                lamp_protocol::MSG_WISP_CLAIM, wc.seq, nowMs)) {
-      return;
-    }
+    if (!lamp_protocol::parseWispClaim(data, wisp.bodyLen, wc)) return;
     postPendingWispClaim(wc);
   } else if (msgType == lamp_protocol::MSG_WISP_PALETTE) {
     // Cache feeds CHAR_WISP_STATUS so the app sees the palette through the
-    // connected lamp. Single-hop scope: adopt only a directly-heard wisp.
+    // connected lamp.
     lamp_protocol::ParsedWispPalette wp;
-    if (!lamp_protocol::parseWispPalette(data, len, wp)) return;
-    if (!wispPaletteDedup_.record(wp.sourceMac,
-                                  lamp_protocol::MSG_WISP_PALETTE, wp.seq, nowMs)) {
-      return;
-    }
-    // Single-hop relay: only a frame heard straight from the wisp propagates
-    // one hop; a relayed copy (srcMac != sourceMac) stops.
-    if (isDirectHello(srcMac, wp.sourceMac) &&
-        !wispRelay_.enqueue(data, len, msgType, wp.sourceMac, wp.seq, millis())) {
-      relay(data, len);
-    }
+    if (!lamp_protocol::parseWispPalette(data, wisp.bodyLen, wp)) return;
     PendingWispPalette slot;
     std::memcpy(slot.sourceMac, wp.sourceMac, 6);
     slot.count = wp.count;
@@ -453,73 +449,15 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
     }
     postPendingWispPalette(slot);
   } else if (msgType == lamp_protocol::MSG_WISP_STATE) {
-    // No relay: the full-set STATE frame re-covers a missed frame on its next
-    // cadence. Dedup prevents repeat-fire on direct reception.
     lamp_protocol::ParsedWispState ws;
-    if (!lamp_protocol::parseWispState(data, len, ws)) return;
+    if (!lamp_protocol::parseWispState(data, wisp.bodyLen, ws)) return;
 #ifdef LAMP_DEBUG
     reportWispState(ws.sourceMac, ws, millis());
 #endif
-    if (!wispStateDedup_.record(ws.sourceMac,
-                                lamp_protocol::MSG_WISP_STATE, ws.seq, nowMs)) {
-      return;
-    }
     postPendingWispState(ws, myMac_);
-  } else if (msgType == lamp_protocol::MSG_OVERRIDE_COLORS) {
-    lamp_protocol::ParsedOverrideColors p;
-    if (!lamp_protocol::parseOverrideColors(data, len, p)) return;
-    if (!overrideColorsDedup_.record(p.sourceMac,
-                                     lamp_protocol::MSG_OVERRIDE_COLORS,
-                                     p.seq, nowMs)) return;
-    // No relay: unicast paint scoped to direct radio range (no spillover).
-    if (!addressedToUs(p.targetMac, myMac_)) return;
-#ifdef LAMP_DEBUG
-    Serial.printf("[recv] OVERRIDE_COLORS surface=0x%02X src=%02X:%02X:%02X:%02X:%02X:%02X seq=%u fade=%ums kind=%u\n",
-                  (unsigned)p.surface,
-                  p.sourceMac[0], p.sourceMac[1], p.sourceMac[2],
-                  p.sourceMac[3], p.sourceMac[4], p.sourceMac[5],
-                  (unsigned)p.seq, (unsigned)p.fadeDurationMs,
-                  (unsigned)p.sourceKind);
-#endif
-    PendingOverrideColors slot;
-    std::memcpy(slot.sourceMac, p.sourceMac, 6);
-    slot.surface = p.surface;
-    slot.sourceKind = p.sourceKind;
-    slot.fadeDurationMs = p.fadeDurationMs;
-    slot.numColors = p.numColors;
-    for (uint8_t i = 0; i < p.numColors; ++i) {
-      slot.colors[i] = Color(p.colors[i][0], p.colors[i][1],
-                             p.colors[i][2], p.colors[i][3]);
-    }
-    postPendingOverrideColors(slot);
-  } else if (msgType == lamp_protocol::MSG_RESTORE_COLORS) {
-    lamp_protocol::ParsedRestoreColors p;
-    if (!lamp_protocol::parseRestoreColors(data, len, p)) return;
-    if (!restoreColorsDedup_.record(p.sourceMac,
-                                    lamp_protocol::MSG_RESTORE_COLORS,
-                                    p.seq, nowMs)) return;
-    // No relay.
-    if (!addressedToUs(p.targetMac, myMac_)) return;
-#ifdef LAMP_DEBUG
-    Serial.printf("[recv] RESTORE_COLORS surface=0x%02X src=%02X:%02X:%02X:%02X:%02X:%02X seq=%u kind=%u\n",
-                  (unsigned)p.surface,
-                  p.sourceMac[0], p.sourceMac[1], p.sourceMac[2],
-                  p.sourceMac[3], p.sourceMac[4], p.sourceMac[5],
-                  (unsigned)p.seq, (unsigned)p.sourceKind);
-#endif
-    PendingRestoreColors slot;
-    std::memcpy(slot.sourceMac, p.sourceMac, 6);
-    slot.surface = p.surface;
-    slot.sourceKind = p.sourceKind;
-    slot.fadeDurationMs = p.fadeDurationMs;
-    postPendingRestoreColors(slot);
   } else if (msgType == lamp_protocol::MSG_OVERRIDE_BRIGHTNESS) {
     lamp_protocol::ParsedOverrideBrightness p;
-    if (!lamp_protocol::parseOverrideBrightness(data, len, p)) return;
-    if (!overrideBrightnessDedup_.record(p.sourceMac,
-                                         lamp_protocol::MSG_OVERRIDE_BRIGHTNESS,
-                                         p.seq, nowMs)) return;
-    // No relay.
+    if (!lamp_protocol::parseOverrideBrightness(data, wisp.bodyLen, p)) return;
     if (!addressedToUs(p.targetMac, myMac_)) return;
     // Only the wisp claiming this lamp may dim it. Claims arrive in every
     // source mode incl Off, unlike the painter record color paint sets, so
@@ -532,20 +470,6 @@ void MeshLink::handleRecv(const uint8_t* srcMac, const uint8_t* data,
     slot.fadeDurationMs = p.fadeDurationMs;
     slot.brightness = p.brightness;
     postPendingOverrideBrightness(slot);
-  } else if (msgType == lamp_protocol::MSG_RESTORE_BRIGHTNESS) {
-    lamp_protocol::ParsedRestoreBrightness p;
-    if (!lamp_protocol::parseRestoreBrightness(data, len, p)) return;
-    if (!restoreBrightnessDedup_.record(p.sourceMac,
-                                        lamp_protocol::MSG_RESTORE_BRIGHTNESS,
-                                        p.seq, nowMs)) return;
-    // No relay.
-    if (!addressedToUs(p.targetMac, myMac_)) return;
-    PendingRestoreBrightness slot;
-    std::memcpy(slot.sourceMac, p.sourceMac, 6);
-    slot.surface = p.surface;
-    slot.sourceKind = p.sourceKind;
-    slot.fadeDurationMs = p.fadeDurationMs;
-    postPendingRestoreBrightness(slot);
   } else if (msgType == lamp_protocol::MSG_COMMAND) {
     lamp_protocol::ParsedCommand p;
     if (!lamp_protocol::parseCommand(data, len, p)) {

@@ -95,7 +95,7 @@ should greet it. Requires no app BLE connection. Watch for the greet lines
 interleaving with `[shifty]` phases arriving on schedule.
 
 **G4 — greet during a wisp hold (optional).** Power the wisp, wait for
-`OVERRIDE_COLORS`, repeat G2/G3. Expected per current design: wisp-gated
+`[wispstate] ADOPT`, repeat G2/G3. Expected per current design: wisp-gated
 painting suppressed; confirm the greet either defers or paints per the
 documented behavior in `docs/dev/expressions.md` — a mismatch is a finding.
 

@@ -21,9 +21,7 @@ void MeshRouter::onPacket(const uint8_t* srcMac, const uint8_t* data,
     return;
   }
   if (msgType == lamp_protocol::MSG_WISP_CLAIM) {
-    lamp_protocol::ParsedWispClaim wc;
-    if (!lamp_protocol::parseWispClaim(data, len, wc)) return;
-    roster_.recordPeerClaim(wc.sourceMac, wc.entries, wc.count, millis());
+    roster_.recordPeerClaimFrame(data, len, millis());
     return;
   }
   if (msgType == lamp_protocol::MSG_CONTROL_OP) {

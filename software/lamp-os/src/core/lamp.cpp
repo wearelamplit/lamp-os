@@ -47,7 +47,6 @@
 #include "core/personality_engine.hpp"
 #include "core/arrival_notifier.hpp"
 #include "components/transient_override/brightness_override.hpp"
-#include "components/transient_override/color_override.hpp"
 #include "expressions/expression_manager.hpp"
 #include "expressions/expression_upsert.hpp"
 #include "behaviors/configurator.hpp"
@@ -182,10 +181,7 @@ namespace lamp {
 // Typed-payload posts called from MeshLink's WiFi recv task. Same
 // Core 0 → Core 1 hand-off as the JSON slots above: any decode runs before
 // portMUX is taken, and only a bounded copy runs under it, with no heap.
-void postPendingOverrideColors(const PendingOverrideColors& src)         { pendingSlots.overrideColors.post(pendingMux, src); }
-void postPendingRestoreColors(const PendingRestoreColors& src)           { pendingSlots.restoreColors.post(pendingMux, src); }
 void postPendingOverrideBrightness(const PendingOverrideBrightness& src) { pendingSlots.overrideBrightness.post(pendingMux, src); }
-void postPendingRestoreBrightness(const PendingRestoreBrightness& src)   { pendingSlots.restoreBrightness.post(pendingMux, src); }
 void postPendingWispHello(const PendingWispHello& src)                   { pendingSlots.wispHello.post(pendingMux, src); }
 void postPendingWispPalette(const PendingWispPalette& src)               { pendingSlots.wispPalette.post(pendingMux, src); }
 void postPendingWispClaim(const lamp_protocol::ParsedWispClaim& wc) {
@@ -336,7 +332,6 @@ void renderShadeColors(JsonArray arr) {
   // A rapid write mid-fade re-anchors fade-from to the in-progress value, so
   // drags rubber-band smoothly instead of snapping.
   shadeConfiguratorBehavior.showScene(scene, lamp::kDefaultFadeMs);
-  lamp::overrides.shade.rebaseline(scene.colors);
   // Reflect the new shade in the BLE adv so phones and v1 neighbours see it
   // without connecting. Base and shade both carry their blended identity
   // color.
@@ -358,7 +353,6 @@ void renderBaseColors(JsonArray arr) {
   // fb->buffer only for the first, so knockout dimming cannot flicker a fade.
   // No mid-fade guard needed here.
   baseConfiguratorBehavior.showScene(scene, lamp::kDefaultFadeMs);
-  lamp::overrides.base.rebaseline(scene.colors);
   // Reflect the new base in the BLE adv as its blended identity color.
   const auto& shadeStops = config.shade.broadcastColors();
   bt.setAdvertisedColors(
@@ -935,9 +929,8 @@ void lamp::Lamp::setup() {
 //   * drainSocialDispositions runs AFTER drainSettingsBlob so both NVS
 //     writers serialise against the shared config store on this core.
 //
-//   * Transient-override drains (overrideColors / restoreColors /
-//     overrideBrightness / restoreBrightness) run BEFORE the override
-//     state-machine tick at the tail so any newly-armed fade animates
+//   * The transient-override drain (overrideBrightness) runs BEFORE the
+//     override state-machine tick at the tail so any newly-armed fade animates
 //     starting on the same tick it arrived.
 //
 // See each drain helper's body for the per-slot detail.
@@ -1098,11 +1091,7 @@ void lamp::Lamp::tick() {
   drainInboundOp();
   drainRemoteOp();
 
-  // Transient-override drains. Each block drains its typed slot
-  // and dispatches to the matching override instance based on the
-  // `surface` byte (Base / Shade / BaseAndShade).
   drainOverrideBrightness();
-  drainRestoreBrightness();
   drainWispHello();
   drainWispPalette();
   drainWispClaim();
@@ -1116,14 +1105,11 @@ void lamp::Lamp::tick() {
   drainEvent();
   drainFirmwareControl();
 
-  // Drive the override state machines. tick() is cheap when Idle
-  // (single load + branch) so call unconditionally. Brightness tick uses
-  // the same baseline as applyEffectiveBrightness so the change-driven
-  // callback's view stays consistent across the fade window.
+  // Brightness tick uses the same baseline as applyEffectiveBrightness so
+  // the change-driven callback's view stays consistent across the fade
+  // window.
   {
     const uint32_t now = millis();
-    lamp::overrides.base.tick(now);
-    lamp::overrides.shade.tick(now);
     lamp::overrides.brightness.tick(now, effectiveBrightness());
 
     // User brightness micro-fade tick. Only runs when no transient

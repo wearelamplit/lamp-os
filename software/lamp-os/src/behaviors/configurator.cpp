@@ -96,9 +96,7 @@ void ConfiguratorBehavior::install(const std::vector<Color>& targetColors,
       }
     }
   }
-  // Assign the target colors. Callers (ColorOverride::apply, the BLE
-  // colors drain) have already done the gradient expansion to pixelCount
-  // length, so this just copies.
+  // Callers have already expanded the gradient to pixelCount length.
   colors = targetColors;
   fadeStartMs_ = now;
   fadeDurationMs_ = fadeDurationMs;

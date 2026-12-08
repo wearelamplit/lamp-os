@@ -9,6 +9,8 @@
 //   4. EVENT / COMMAND MAX_PAYLOAD + tag fits in the 250-byte frame budget.
 //   5. appendTag returns 0 on no body, a short buffer or a keyed HMAC failure.
 //   6. loadKeyHex / initFromBuild load the key or leave the module keyless.
+//   7. checkTaggedFrame verifies a frame's trailing tag and strips it, and
+//      leaves a short, forged or unverifiable frame whole.
 
 #include <unity.h>
 
@@ -206,6 +208,68 @@ void test_keyed_hmac_failure_returns_zero() {
   mbedtls_sha256_stub_detail::failStarts = false;
 }
 
+// RFC 4231 case 1's message with its published tag as a frame's last bytes.
+void test_check_tagged_frame_verifies_rfc4231_case1() {
+  uint8_t key[32] = {};
+  std::memset(key, 0x0b, 20);
+  ca::loadKeyForTest(key);
+  uint8_t frame[16] = {'H', 'i', ' ', 'T', 'h', 'e', 'r', 'e',
+                       0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53};
+  ca::TaggedFrame t = ca::checkTaggedFrame(frame, sizeof(frame));
+  TEST_ASSERT_TRUE(t.verified);
+  TEST_ASSERT_EQUAL_UINT32(8, t.bodyLen);
+  for (size_t i = 0; i < sizeof(frame); ++i) {
+    frame[i] ^= 0x80;
+    t = ca::checkTaggedFrame(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(t.verified);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(frame), t.bodyLen);
+    frame[i] ^= 0x80;
+  }
+  ca::clearKeyForTest();
+  t = ca::checkTaggedFrame(frame, sizeof(frame));
+  TEST_ASSERT_TRUE(t.verified);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(frame), t.bodyLen);
+}
+
+// The shortest frame that can verify is a header and its tag. Anything
+// shorter is unverified whole, with no length taken off it.
+void test_check_tagged_frame_length_floor() {
+  ca::loadKeyForTest(kKey);
+  uint8_t frame[lp::HEADER_SIZE + ca::TAG_SIZE] = {'L', 'M', 5, 0x28, 1, 0};
+  TEST_ASSERT_EQUAL_UINT32(sizeof(frame),
+                           ca::appendTag(frame, lp::HEADER_SIZE, sizeof(frame)));
+  ca::TaggedFrame t = ca::checkTaggedFrame(frame, sizeof(frame));
+  TEST_ASSERT_TRUE(t.verified);
+  TEST_ASSERT_EQUAL_UINT32(lp::HEADER_SIZE, t.bodyLen);
+  for (size_t len = 0; len < sizeof(frame); ++len) {
+    t = ca::checkTaggedFrame(frame, len);
+    TEST_ASSERT_FALSE(t.verified);
+    TEST_ASSERT_EQUAL_UINT32(len, t.bodyLen);
+  }
+  t = ca::checkTaggedFrame(nullptr, sizeof(frame));
+  TEST_ASSERT_FALSE(t.verified);
+  // A real tag over a body shorter than a header still does not verify.
+  for (size_t body = 1; body < lp::HEADER_SIZE; ++body) {
+    uint8_t shortFrame[lp::HEADER_SIZE + ca::TAG_SIZE] = {'L', 'M', 5, 0x28, 1, 0};
+    const size_t len = ca::appendTag(shortFrame, body, sizeof(shortFrame));
+    TEST_ASSERT_EQUAL_UINT32(body + ca::TAG_SIZE, len);
+    t = ca::checkTaggedFrame(shortFrame, len);
+    TEST_ASSERT_FALSE(t.verified);
+    TEST_ASSERT_EQUAL_UINT32(len, t.bodyLen);
+  }
+}
+
+void test_check_tagged_frame_hmac_failure_is_unverified() {
+  ca::loadKeyForTest(kKey);
+  uint8_t frame[20] = {'L', 'M', 5, 0x28, 1, 0, 1, 2, 3, 4, 5, 6};
+  TEST_ASSERT_EQUAL_UINT32(sizeof(frame), ca::appendTag(frame, 12, sizeof(frame)));
+  mbedtls_sha256_stub_detail::failStarts = true;
+  const ca::TaggedFrame t = ca::checkTaggedFrame(frame, sizeof(frame));
+  mbedtls_sha256_stub_detail::failStarts = false;
+  TEST_ASSERT_FALSE(t.verified);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(frame), t.bodyLen);
+}
+
 // --- Key loading ---
 
 // RFC 4231 case 1's key (twenty 0x0b) zero-padded to 32 bytes, as hex.
@@ -283,6 +347,9 @@ int main() {
   RUN_TEST(test_appendtag_short_buffer_returns_zero);
   RUN_TEST(test_appendtag_empty_body_returns_zero);
   RUN_TEST(test_keyed_hmac_failure_returns_zero);
+  RUN_TEST(test_check_tagged_frame_verifies_rfc4231_case1);
+  RUN_TEST(test_check_tagged_frame_length_floor);
+  RUN_TEST(test_check_tagged_frame_hmac_failure_is_unverified);
   RUN_TEST(test_load_key_hex_yields_rfc4231_case1_tag);
   RUN_TEST(test_load_key_hex_rejects_malformed);
   RUN_TEST(test_init_from_build_without_key_is_keyless);

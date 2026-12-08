@@ -9,7 +9,7 @@ or `ExpressionManager::triggerInvocation`. Last full pass: 2026-07-15.
 - **1 lamp on USB serial** (beta/dev build).
 - **Wisp powered, on the mesh, and actively painting** (e.g. manual palette /
   drift). The wisp does NOT need serial — the pass gates on the lamp's own
-  `[recv] OVERRIDE_COLORS` line. Put the wisp on the Mac's USB only if its
+  `[wispstate] ADOPT` line. Put the wisp on the Mac's USB only if its
   side needs debugging (`scripts/bench_tap.py <wisp-port>:wisp`).
 - Firmware pairing: flash lamp AND wisp from the same tree
   (`PLATFORMIO_UPLOAD_PORT=<wisp-port> npm run wisp:flash`) — a wisp on a
@@ -21,7 +21,7 @@ or `ExpressionManager::triggerInvocation`. Last full pass: 2026-07-15.
   re-establishes it up to ~2 min later. Gate sends on the paint actually
   arriving, not on wall time.
 - The hold PERSISTS between wisp repaints (verified: transient still rejected
-  112 s after the last OVERRIDE_COLORS).
+  112 s after the last wisp paint frame).
 - Sending a `test_expression` WITH a `colors` array goes through
   `triggerInvocation` — i.e. it creates a TRANSIENT exactly like a mesh
   cascade arrival. That is the lever this whole pass uses.
@@ -34,7 +34,7 @@ One session; `--wait-ready` holds the sends until the wisp paints:
 
 ```sh
 python3 scripts/bench_cmd.py <port> \
-  --wait-ready 'OVERRIDE_COLORS surface' --wait-ready-timeout 180 \
+  --wait-ready '\[wispstate\] ADOPT' --wait-ready-timeout 180 \
   --cmd '{"a":"test_expression","type":"breathing","target":2,"colors":["#10001000"]}' \
   --cmd 'sleep:2' \
   --cmd '{"a":"test_expression","type":"breathing","target":2,"colors":["#10001000"]}' \
@@ -42,7 +42,7 @@ python3 scripts/bench_cmd.py <port> \
   --cmd '{"a":"test_expression","type":"glitchy","target":3,"colors":["#10000000"]}' \
   --cmd 'sleep:8' \
   -o /tmp/qa_wisphold.log --duration 210 2>&1 | \
-  grep -E "\[cmd\] ok|\[expr\] transient|OVERRIDE_COLORS|\[cascade\]|BOD|Guru|abort"
+  grep -E "\[cmd\] ok|\[expr\] transient|\[wispstate\]|\[cascade\]|BOD|Guru|abort"
 ```
 
 No config mutation happens (transients only), so no snapshot/restore needed.

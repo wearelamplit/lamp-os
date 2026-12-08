@@ -15,12 +15,9 @@
 //   wisp.hpp        MSG_WISP_HELLO (0x20), MSG_WISP_CLAIM (0x25),
 //                   MSG_WISP_PALETTE (0x26), MSG_WISP_PAINT (0x27),
 //                   MSG_WISP_STATE (0x28).
-//   override.hpp    MSG_OVERRIDE_COLORS (0x21) / RESTORE_COLORS (0x22) /
-//                   OVERRIDE_BRIGHTNESS (0x23) / RESTORE_BRIGHTNESS (0x24).
+//   override.hpp    MSG_OVERRIDE_BRIGHTNESS (0x23).
 //   dedup_ring.hpp  DedupRing (gossip-relay dup suppressor; not a message).
 //   sender_seq.hpp  SenderSeq (a node's per-boot random-start frame seq).
-//   paint_timing.hpp  Wisp paint watchdog constant (not a message;
-//                     compile-time timing).
 //
 // The version byte at data[2] is a receive range, not a single number.
 // PROTOCOL_VERSION_EMIT goes on the wire; inspect() accepts
@@ -45,7 +42,6 @@
 #include <lampos/protocol/override.hpp>
 #include <lampos/protocol/dedup_ring.hpp>
 #include <lampos/protocol/sender_seq.hpp>
-#include <lampos/protocol/paint_timing.hpp>
 
 namespace lamp_protocol {
 

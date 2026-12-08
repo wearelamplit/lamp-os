@@ -13,16 +13,22 @@
 // applyEffectiveBrightness): no setBrightness() gets pushed into the
 // strip every frame, only when the user-visible level moves.
 //
-// Source ownership identical to ColorOverride: a restore from a
-// different sourceKind (and not Any) is a no-op.
+// A restore from a different sourceKind (and not Any) is a no-op.
 
 #include <cstdint>
 #include <functional>
 
-#include "color_override.hpp"  // FadeState enum
 #include "components/network/protocol/lamp_protocol.hpp"
 
 namespace lamp {
+
+enum class FadeState : uint8_t {
+  Idle = 0,
+  FadingIn = 1,   // Holding once the fade window elapses.
+  Holding = 2,    // Restoring on restore(), or kPaintWatchdogMs after the
+                  // last apply().
+  Restoring = 3,  // Idle once the restore fade completes.
+};
 
 class BrightnessOverride {
  public:
@@ -73,9 +79,8 @@ class BrightnessOverride {
   // between the wisp's sparse re-asserts. No-op unless holding a wisp override.
   void touchApply(uint32_t nowMs);
 
-  // Operator-priority lockout, same semantics as ColorOverride. Set
-  // on by the app when the brightness slider is being dragged; off
-  // when the user releases it.
+  // While set, apply() drops wisp-sourced overrides. Set on by the app when the brightness slider is being
+  // dragged; off when the user releases it.
   void setOperatorEditing(bool editing) { operatorEditing_ = editing; }
   bool operatorEditing() const { return operatorEditing_; }
 
@@ -105,7 +110,6 @@ class BrightnessOverride {
   uint32_t lastApplyMs_ = 0;
   uint16_t currentFadeDurationMs_ = 0;
 
-  // Restoring-state timing, same shape as the color override.
   uint32_t restoreStartMs_ = 0;
   uint16_t restoreDurationMs_ = 0;
 

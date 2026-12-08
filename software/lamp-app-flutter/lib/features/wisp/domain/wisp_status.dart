@@ -126,10 +126,9 @@ class WispStatus {
   final int? statusLastSeenMs;
 
   /// True iff this lamp is currently following a wisp paint on the Base
-  /// surface, i.e. its baseColorOverride is FadingIn / Holding /
-  /// Restoring AND the most recent apply that took effect was
-  /// Wisp-sourced. Drives the will-o'-wisp indicator in the control
-  /// screen header.
+  /// surface, i.e. its wisp's latest `MSG_WISP_STATE` paints it and is
+  /// still fresh. Drives the will-o'-wisp indicator in the control screen
+  /// header.
   final bool controllingBase;
 
   /// Same as [controllingBase] but for the Shade surface.
@@ -291,8 +290,8 @@ class WispStatus {
   final OscRole oscRole;
 
   /// Color the wisp renders on its own 30-pixel ring when sourceMode is
-  /// Off. Does NOT propagate to the lamp grid. Off mode broadcasts
-  /// RESTORE so the lamps drop any prior override. Defaults to a warm
+  /// Off. Does NOT propagate to the lamp grid: in Off mode the wisp's
+  /// state broadcast names no lamp, so lamps ease home. Defaults to a warm
   /// candle-amber matching the firmware fallback, since the status carries
   /// it only in Off mode.
   final LampColor offColor;

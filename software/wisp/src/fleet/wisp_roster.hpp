@@ -71,6 +71,11 @@ class WispRoster {
                        const uint8_t* entries, uint8_t count,
                        uint32_t nowMs);
 
+  // Called from the WiFi recv task with a whole received MSG_WISP_CLAIM
+  // frame. A keyed wisp records the claim only when its command-key tag
+  // verifies; a keyless wisp records any claim that parses.
+  void recordPeerClaimFrame(const uint8_t* data, size_t len, uint32_t nowMs);
+
   // Recompute the own-claim set from the current peer view + the
   // provided lamp observations (LampInventory::copyObservations feed).
   // Ages out stale peers along the way. Runs on the 2 s tick; the CLAIM

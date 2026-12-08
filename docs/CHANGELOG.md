@@ -37,6 +37,19 @@ Changed; the commits hold the detail.
   file the check does not cover now fails the check.
 
 ### Changed
+- **Lamps with the command key act only on a signed wisp.** A release lamp
+  paints, dims, takes claims, palettes and status only from a wisp whose
+  messages carry a valid tag, so a wisp built without the key can no longer
+  drive it; the lamp still passes that wisp's messages on to other lamps and
+  logs `[auth] wisp <mac> ignored (no valid tag)`, about once a minute per
+  wisp. A signed wisp likewise ignores another wisp's unsigned claims. Dev
+  lamps and dev wisps work together as before. Release lamps need a release
+  wisp: reflash the wisp with `npm run wisp:flash:release` before updating
+  the lamps.
+- **Lamps ignore the retired colour override, colour restore and brightness
+  restore messages**, as they ignore any message type they don't know, and
+  don't pass them on. No firmware sends them: the wisp paints through its
+  state broadcast, and a lamp's 60 s watchdog ends a brightness dim.
 - **Signed lamp and wisp firmware carries a second signature** over the
   image's kind, channel, version, length and contents, in a 68-byte block
   ahead of the existing signature footer. Wisp images carry the

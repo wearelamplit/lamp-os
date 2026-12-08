@@ -96,7 +96,7 @@ chasing it.
   meshing are real.
 - After a lamp reboot, the wisp re-establishes its paint hold on that lamp in
   up to **~2 min**. Gate any downstream check on the lamp's
-  `[recv] OVERRIDE_COLORS` line, not on wall time.
+  `[wispstate] ADOPT` line, not on wall time.
 - Boot brownout on USB power (lamp side) — one BOD at inrush is the known
   artifact.
 
@@ -105,6 +105,6 @@ chasing it.
 Roster dumps every 10 s listing the expected lamps with ages that reset well
 under `LAMP_PRUNE_TIME_MS`, paint/drift sends flowing when a source is
 active, no `wispStatus JSON build failed`, and at least one lamp tap showing
-`drain wispHello` + `OVERRIDE_COLORS`. If all that holds and lamps still
+`drain wispHello` + `[wispstate] ADOPT`. If all that holds and lamps still
 look wrong, the problem is on the lamp side —
 [wisp-hold-matrix.md](wisp-hold-matrix.md) is the next stop.
