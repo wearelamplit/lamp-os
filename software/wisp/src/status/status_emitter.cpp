@@ -16,6 +16,7 @@
 #include "status/status_json.hpp"
 #include "status/wisp_config_fields.hpp"
 #include "status/seq_source.hpp"
+#include "status/tagged_frames.hpp"
 #include "util/fnv1a.hpp"
 
 namespace wisp {
@@ -210,16 +211,14 @@ void StatusEmitter::broadcastControlOp(const char* json, size_t jsonLen,
   uint8_t srcMac[6] = {0};
   mesh_->getMac(srcMac);
   // SeqSource mux: concurrent HELLO and control-op emits must not share a seq.
-  uint8_t frame[lamp_protocol::CONTROL_MAX_SIZE];
-  size_t frameLen = 0;
+  uint8_t frame[kTaggedControlOpMax];
   uint16_t seq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
   seq = seq_->next();
-  frameLen = lamp_protocol::buildControlOp(
-      frame, sizeof(frame), seq,
-      kBroadcastMac, srcMac,
-      reinterpret_cast<const uint8_t*>(json), jsonLen);
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
+  const size_t frameLen = buildTaggedControlOp(
+      frame, sizeof(frame), seq, kBroadcastMac, srcMac,
+      reinterpret_cast<const uint8_t*>(json), jsonLen);
   if (!frameLen) {
     Serial.printf("[wisp.beacon] buildControlOp(%s) failed\n", what);
     return;
@@ -241,15 +240,14 @@ void StatusEmitter::emitPalette() {
                                        lamp_protocol::kMaxWispPaletteColors);
   }
 
-  uint8_t frame[lamp_protocol::WISP_PALETTE_MAX_SIZE];
-  size_t frameLen = 0;
+  uint8_t frame[kTaggedPaletteMax];
   uint16_t seq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
   seq = seq_->next();
-  frameLen = lamp_protocol::buildWispPalette(
-      frame, sizeof(frame), seq, srcMac,
-      count > 0 ? rgb : nullptr, count > 0 ? w : nullptr, count);
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
+  const size_t frameLen = buildTaggedPalette(
+      frame, sizeof(frame), seq, srcMac, count > 0 ? rgb : nullptr,
+      count > 0 ? w : nullptr, count);
   if (!frameLen) {
     Serial.println("[wisp.beacon] buildWispPalette failed");
     return;

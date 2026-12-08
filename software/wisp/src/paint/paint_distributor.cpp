@@ -16,6 +16,7 @@
 #include "fleet/lamp_inventory.hpp"
 #include "net/mesh_link.hpp"
 #include "paint/tuple_sampler.hpp"
+#include "status/tagged_frames.hpp"
 #include "wire/lamp_protocol.hpp"
 
 namespace wisp {
@@ -128,13 +129,10 @@ void PaintDistributor::sendBrightnessToPeer(const uint8_t mac[6]) {
   if (!mesh_) return;
   uint8_t srcMac[6] = {0};
   mesh_->getMac(srcMac);
-  uint8_t buf[lamp_protocol::OVERRIDE_BRIGHTNESS_FIXED_SIZE];
+  uint8_t buf[kTaggedBrightnessMax];
   const uint16_t seq = seqCounter_.next();
-  const size_t n = lamp_protocol::buildOverrideBrightness(
-      buf, sizeof(buf), seq, srcMac, mac,
-      lamp_protocol::OverrideSurface::BaseAndShade,
-      lamp_protocol::OverrideSource::Wisp,
-      kBrightnessFadeMs, brightness_);
+  const size_t n = buildTaggedBrightness(buf, sizeof(buf), seq, srcMac, mac,
+                                         kBrightnessFadeMs, brightness_);
   if (n) mesh_->send(mac, buf, n);
 #ifdef LAMP_DEBUG
   Serial.printf("[bright] send %u->%02X:%02X:%02X:%02X:%02X:%02X seq=%u\n",

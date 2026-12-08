@@ -8,7 +8,8 @@ lamps over USB.
 | Script | Hook | Role |
 |---|---|---|
 | `gen_firmware_keys.py` | manual, one-shot | Generate the ed25519 keypair that signs all OTA firmware. |
-| `sign_firmware.py` | PIO `post:` on lamp + wisp builds | Append the LSIG footer + ed25519 signature to `firmware.bin`. |
+| `sign_firmware.py` | PIO `post:` on lamp + wisp builds | Append the DSIG block (signed image descriptor) and the LSIG footer (legacy ed25519 signature) to `firmware.bin`. |
+| `flash_wisp_signed_release.sh` | `npm run wisp:flash:release` | Write a release's signed wisp image to app0 over USB; `BOARD=c6` (default) or `s3eth` picks the asset and chip, and an image for another chip is refused. |
 | `bench_tap.py` | manual, on the bench | Tail multiple lamp serial ports with labeled prefixes. |
 | `ota_monitor.py` | manual, on the bench | Filter + summarize OTA events out of a tap log. |
 
@@ -60,14 +61,16 @@ bare build is `dev` (unsigned, `LAMP_DEBUG` on, OTA island).
 
 ```sh
 cd software/lamp-os && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lock.sh pio run -e upesy_wroom_standard
-  # post-build sign_firmware.py appends the LSIG footer to firmware.bin and
+  # post-build sign_firmware.py appends the DSIG block and LSIG footer to firmware.bin and
   # writes firmware-signed.bin alongside it. This is what the app pushes over
   # BLE to seed gossip-OTA across the fleet.
 
 cd software/wisp && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lock.sh pio run -e seeed_xiao_esp32_c6
-  # sign_firmware.py runs the same way. The signed wisp binary has no consumer
-  # today (wisps don't gossip-OTA), but the hook stays for a future wisp
-  # self-OTA path.
+cd software/wisp && LAMP_FIRMWARE_CHANNEL=beta bash ../../scripts/with_pio_lock.sh pio run -e waveshare_esp32_s3_eth
+  # sign_firmware.py runs the same way for both wisp boards. Wisps don't
+  # gossip-OTA; the signed images are the release assets
+  # wisp-firmware-signed.bin (C6) and wisp-firmware-s3eth-signed.bin (S3-ETH)
+  # that flash_wisp_signed_release.sh writes over USB.
 ```
 
 ## Channels
@@ -99,16 +102,32 @@ neither. Cross-channel migration only via USB re-flash.
 ### `sign_firmware.py`
 
 - PIO post-build hook for `[env:upesy_wroom]` in
-  `software/lamp-os/platformio.ini` and `[env:seeed_xiao_esp32_c6]` in
-  `software/wisp/platformio.ini`.
-- Reads `firmware.bin` from PIO's build dir, appends 96-byte LSIG footer
-  (magic + channel + version + signedRegionLen + reserved + ed25519
-  signature), writes `firmware-signed.bin` alongside.
+  `software/lamp-os/platformio.ini` and the shared `[wisp]` section in
+  `software/wisp/platformio.ini`, which both wisp board envs extend.
+- Reads `firmware.bin` (L bytes) from PIO's build dir and writes
+  `firmware.bin ∥ DSIG (68 B) ∥ LSIG (96 B)` to `firmware-signed.bin` and over
+  `firmware.bin`:
+  - DSIG: `"LDSG"` ∥ an ed25519 signature over the 84-byte image descriptor
+    from `build_descriptor()`: the tag `LAMPOS-IMGDESC-1`, the kind (1 lamp
+    firmware, 2 lamp web-UI FS, 3 wisp firmware), the channel, the version,
+    the length L, an 8-byte build id (zero for firmware) and
+    `sha256(firmware.bin)`. The kind comes from the env's `custom_image_kind`
+    option, `lamp` by default or `wisp`; any other value fails the build.
+  - LSIG: magic + channel + version + signedRegionLen + reserved + ed25519
+    signature over `sha256(firmware.bin ∥ DSIG)`, so `signedRegionLen = L + 68`.
+    Lamps verify this footer and accept the image as before.
 - Version source: the root `VERSION` file. `inject_version.py` reads it and
   injects the `LAMP_FW_*` build defines for lamp + wisp; `sign_firmware.py`
-  reads the same `VERSION` file to stamp the footer.
-- Idempotent: if `firmware-signed.bin` is newer than `firmware.bin` AND
-  newer than the private key, skips re-signing.
+  reads the same `VERSION` file to stamp both signatures.
+- Build id: `build_id()` is the first 8 bytes of the HEAD commit SHA.
+  `sign_fs.fs_descriptor()` builds the kind-2 FS descriptor with it: the
+  channel suffix alone (`beta`, `stable`), length 0, the manifest digest. The
+  FS image itself still carries only `fw.lsig`.
+- Re-signs on every post-build.
+- `scripts/tests/fixtures/image_descriptor.json` holds the golden descriptor
+  and image bytes, signed with the RFC 8032 test key;
+  `scripts/tests/test_image_descriptor.py` checks the signer against it and
+  runs the lamp's own C++ verifier over a signed image.
 
 ### `bench_tap.py`
 

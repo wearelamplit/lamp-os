@@ -12,7 +12,7 @@
 
 #include <lampos/protocol/lamp_protocol.hpp>
 
-#include "command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include "command.hpp"
 #include "color_info.hpp"
 #include "event.hpp"

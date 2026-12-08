@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "command_auth.hpp"
+#include <lampos/command_auth.hpp>
 #include <lampos/protocol/header.hpp>
 
 // MSG_EVENT (0x30).
@@ -16,7 +16,7 @@
 //    0    6    header (see header.hpp)
 //    6    6    sourceMac (who fired)
 //   12    N    payload (ExpressionInvocation JSON)
-//  12+N   8    command_auth tag (HMAC-SHA256 trailer; see command_auth.hpp)
+//  12+N   8    command_auth tag (HMAC-SHA256 trailer; see lampos/command_auth.hpp)
 
 namespace lamp_protocol {
 
@@ -50,6 +50,14 @@ inline size_t buildEvent(uint8_t* buf, size_t bufLen, uint16_t seq,
   std::memcpy(&buf[6], sourceMac, 6);
   std::memcpy(&buf[EVENT_FIXED_SIZE], payload, payloadLen);
   return total;
+}
+
+// buildEvent, then the command-key tag. Returns 0 when either fails.
+inline size_t buildTaggedEvent(uint8_t* buf, size_t bufLen, uint16_t seq,
+                               const uint8_t sourceMac[6],
+                               const uint8_t* payload, size_t payloadLen) {
+  return command_auth::appendTag(
+      buf, buildEvent(buf, bufLen, seq, sourceMac, payload, payloadLen), bufLen);
 }
 
 // Parse a MSG_EVENT frame. `out.payload` / `out.tag` point into `data`; valid

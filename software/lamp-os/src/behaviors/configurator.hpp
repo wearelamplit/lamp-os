@@ -21,8 +21,7 @@ namespace lamp {
 // supplied by the caller). 100ms sits right at the human just-noticeable
 // fade vs snap boundary: smooth enough to avoid stepping on slow drags,
 // snappy enough that the lamp tracks the slider in near-real-time.
-// Override callers (ColorOverride for wisp paint, peer-swap, etc.) pass
-// their own fadeDurationMs and don't touch this default.
+// Callers that pass their own fadeDurationMs don't touch this default.
 constexpr uint16_t kDefaultFadeMs = 100;
 
 class ConfiguratorBehavior : public AnimatedBehavior {
@@ -81,10 +80,7 @@ class ConfiguratorBehavior : public AnimatedBehavior {
   // there would fragment the heap. Raw, like beginFade.
   void setSolid(Color c);
 
-  // ColorOverride/BLE color writes need to read back the
-  // fade-tracking state to decide whether the configurator is mid-fade.
-  // Exposed publicly so the override modules can drive the transition
-  // without owning their own per-pixel interpolation.
+  // Whether the configurator is mid-fade.
   uint32_t fadeStartMs() const { return fadeStartMs_; }
   uint32_t fadeDurationMs() const { return fadeDurationMs_; }
   bool fadeActive(uint32_t nowMs) const;

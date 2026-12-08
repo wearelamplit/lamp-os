@@ -18,7 +18,7 @@ on:
         description: 32-byte Ed25519 firmware-signing seed as 64 hex chars
         required: false
       LAMP_COMMAND_KEY_HEX:
-        description: 32-byte MSG_EVENT/MSG_COMMAND auth key as 64 hex chars
+        description: 32-byte command key (MSG_EVENT/MSG_COMMAND and wisp frame tags) as 64 hex chars
         required: false
 
 jobs:
@@ -108,8 +108,18 @@ jobs:
           ./software/lamp-os/.pio/build/upesy_wroom_${{ matrix.lamp_variant }}/firmware-signed.bin
 
   build-wisp:
-    name: Build Wisp
+    name: Build Wisp (${{ matrix.board }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: c6
+            pio_env: seeed_xiao_esp32_c6
+            artifact: wisp-firmware
+          - board: s3eth
+            pio_env: waveshare_esp32_s3_eth
+            artifact: wisp-firmware-s3eth
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python
@@ -131,16 +141,17 @@ jobs:
           echo "[ci] no signing key; a beta/stable build will FATAL at sign"
         fi
 
-    - name: Build wisp firmware
+    - name: Build wisp firmware (${{ matrix.board }})
       working-directory: ./software/wisp
       env:
         LAMP_FIRMWARE_CHANNEL: ${{ inputs.channel }}
-      run: pio run --environment seeed_xiao_esp32_c6
+        LAMP_COMMAND_KEY_HEX: ${{ secrets.LAMP_COMMAND_KEY_HEX }}
+      run: pio run --environment ${{ matrix.pio_env }}
 
-    - name: Upload signed wisp firmware
+    - name: Upload signed wisp firmware (${{ matrix.board }})
       if: inputs.channel != 'dev'
       uses: actions/upload-artifact@v4
       with:
-        name: wisp-firmware
+        name: ${{ matrix.artifact }}
         path: |
-          ./software/wisp/.pio/build/seeed_xiao_esp32_c6/firmware-signed.bin
+          ./software/wisp/.pio/build/${{ matrix.pio_env }}/firmware-signed.bin

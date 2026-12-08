@@ -39,11 +39,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  Future<void> openSheet(WidgetTester tester) async {
-    ble = PaletteBle(_lampId)..seedPalette(_p);
+  Future<void> openSheet(WidgetTester tester,
+      {List<LampColor> palette = _p}) async {
+    ble = PaletteBle(_lampId)..seedPalette(palette);
     late ProviderContainer c;
     await tester.runAsync(() async {
-      (c, n) = await openWisp(ble, statingStatus(wispA, _p));
+      (c, n) = await openWisp(ble, statingStatus(wispA, palette));
     });
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -112,5 +113,56 @@ void main() {
     });
     await settle(tester);
     expect(n.manualPaletteDirty, isFalse);
+  });
+
+  List<LampColor> shades(int count) => [
+        for (var i = 0; i < count; i++)
+          LampColor(r: 20 * i, g: 255 - 9 * i, b: 7 * i, w: 0),
+      ];
+
+  Finder addColor() => inSheet(find.text('Add Color'));
+
+  testWidgets('Add Color takes a palette to 8 colours and no further',
+      (tester) async {
+    await openSheet(tester, palette: shades(7));
+    expect(addColor(), findsOneWidget);
+
+    await tester.tap(addColor());
+    await tester.pumpAndSettle();
+    expect(n.draftManualPalette, hasLength(8));
+    expect(addColor(), findsNothing);
+  });
+
+  testWidgets('a saved palette above 8 shows whole, never grows, and saves '
+      'what is left after a removal', (tester) async {
+    final saved = shades(12);
+    await openSheet(tester, palette: saved);
+    expect(addColor(), findsNothing);
+    final row = inSheet(find.byKey(const ValueKey('color-stop-9')));
+    await tester.scrollUntilVisible(
+      inSheet(find.byKey(const ValueKey('color-stop-11'))),
+      100,
+      scrollable: inSheet(find.byType(Scrollable)).first,
+    );
+
+    await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('Remove stop')));
+    await tester.pumpAndSettle();
+    expect(addColor(), findsNothing);
+
+    await tester.tap(inSheet(find.widgetWithText(FilledButton, 'Save')));
+    await settle(tester);
+    final op = jsonDecode(utf8.decode(ble.paletteWrites.single))
+        as Map<String, dynamic>;
+    final left = [...saved]..removeAt(9);
+    expect(op['colors'], [
+      for (final c in left) [c.r, c.g, c.b],
+    ]);
+
+    await tester.runAsync(() async {
+      ble.notifyStatus(echoOfLastPaletteSave(ble, _lampId));
+    });
+    await settle(tester);
+    expect(n.savedManualPalette, left);
   });
 }

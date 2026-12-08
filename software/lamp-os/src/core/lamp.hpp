@@ -90,7 +90,6 @@ class Lamp {
   void drainInboundOp();
   void drainRemoteOp();
   void drainOverrideBrightness();
-  void drainRestoreBrightness();
   void drainWispHello();
   void drainWispPalette();
   void drainWispClaim();

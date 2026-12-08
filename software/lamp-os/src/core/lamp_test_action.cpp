@@ -203,14 +203,6 @@ void dispatchLampAction(JsonDocument& doc, unsigned long updateTimeMs) {
         baseConfiguratorBehavior.showOnSavedRotation(updatedColors);
       }
     }
-    // If the wisp was painting either surface before the expression
-    // test, the configurator-color writes just above stomped the wisp's
-    // target gradient with the lamp's saved colors. Re-assert the wisp
-    // paint immediately so the surface returns to what it was showing
-    // pre-test, rather than waiting up to ~10s for the wisp's next
-    // backstop paint cycle. No-op when the override isn't in Holding.
-    lamp::overrides.shade.reassertHold();
-    lamp::overrides.base.reassertHold();
   }
 #ifdef LAMP_DEBUG
   // Personality dev-injection hook: replaces lampRoster view inside

@@ -2,9 +2,19 @@
 
 namespace wisp {
 
+void ControlOpInbox::setSelfMac(const uint8_t mac[6]) {
+  LAMP_PROTOCOL_PORTMUX_ENTER(&mux_);
+  std::memcpy(myMac_, mac, 6);
+  LAMP_PROTOCOL_PORTMUX_EXIT(&mux_);
+}
+
 void ControlOpInbox::offer(const lamp_protocol::ParsedControlOp& op,
                            uint32_t nowMs) {
-  if (!controlOpForWisp(op.targetMac, myMac_)) return;
+  uint8_t myMac[6];
+  LAMP_PROTOCOL_PORTMUX_ENTER(&mux_);
+  std::memcpy(myMac, myMac_, 6);
+  LAMP_PROTOCOL_PORTMUX_EXIT(&mux_);
+  if (!controlOpForWisp(op.targetMac, myMac)) return;
   if (!dedup_.record(op.sourceMac, lamp_protocol::MSG_CONTROL_OP, op.seq, nowMs)) {
     return;
   }

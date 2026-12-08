@@ -15,26 +15,7 @@ namespace lamp {
 // and PendingTypedQueue<T, N> post/drain has well-defined semantics across the
 // WiFi-task -> loop-task hand-off. MeshLink::handleRecv populates these on the WiFi task
 // (Core 0); standard_lamp's loop drain reads them on Core 1 and dispatches
-// into the ColorOverride / BrightnessOverride / LampRoster modules.
-//
-// Colors use the Color struct directly (4 bytes/pixel, RGBW) since the loop
-// drain hands them to ColorOverride::apply which expects `const Color*`.
-
-struct PendingOverrideColors {
-  uint8_t sourceMac[6];
-  lamp_protocol::OverrideSurface surface;
-  lamp_protocol::OverrideSource sourceKind;
-  uint32_t fadeDurationMs;
-  uint8_t numColors;
-  Color colors[lamp_protocol::kMaxOverrideColorsPerFrame];
-};
-
-struct PendingRestoreColors {
-  uint8_t sourceMac[6];
-  lamp_protocol::OverrideSurface surface;
-  lamp_protocol::OverrideSource sourceKind;
-  uint32_t fadeDurationMs;
-};
+// into the BrightnessOverride / LampRoster modules.
 
 struct PendingOverrideBrightness {
   uint8_t sourceMac[6];
@@ -42,13 +23,6 @@ struct PendingOverrideBrightness {
   lamp_protocol::OverrideSource sourceKind;
   uint16_t fadeDurationMs;
   uint8_t brightness;
-};
-
-struct PendingRestoreBrightness {
-  uint8_t sourceMac[6];
-  lamp_protocol::OverrideSurface surface;
-  lamp_protocol::OverrideSource sourceKind;
-  uint16_t fadeDurationMs;
 };
 
 struct PendingWispHello {

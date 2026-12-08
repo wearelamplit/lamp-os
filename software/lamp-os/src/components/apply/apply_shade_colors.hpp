@@ -26,8 +26,7 @@ extern lamp::Config config;
 namespace lamp {
 
 // Provided by lamp.cpp. Calls into the existing render path
-// (ConfiguratorBehavior beginFade + ColorOverride rebaseline + BLE advert
-// update).
+// (ConfiguratorBehavior beginFade + BLE advert update).
 void renderShadeColors(JsonArray arr);
 
 namespace apply {

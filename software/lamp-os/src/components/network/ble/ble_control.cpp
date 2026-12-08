@@ -22,7 +22,6 @@
 #include "config/config.hpp"
 #include "behaviors/fade_out.hpp"
 #include "components/transient_override/brightness_override.hpp"
-#include "components/transient_override/color_override.hpp"
 #include "util/color.hpp"
 #include "util/dropped_write_log.hpp"
 #include "util/alloc_boundary.hpp"
@@ -354,10 +353,6 @@ class ControlServerCallbacks : public NimBLEServerCallbacks {
     lamp::overrides.shade.setOperatorEditing(false);
     lamp::overrides.brightness.setOperatorEditing(false);
     postPendingClearZonePreview();
-    // Re-assert wisp paint in case a BLE write stomped the target gradient
-    // before disconnecting.
-    lamp::overrides.base.reassertHold();
-    lamp::overrides.shade.reassertHold();
     s_currentConnHandle = 0xFFFF;
     s_stateNotifyOn.store(false);
     postPendingApplyEffectiveBrightness();

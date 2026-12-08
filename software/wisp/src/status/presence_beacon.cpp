@@ -12,6 +12,7 @@
 #include "paint/paint_distributor.hpp"
 #include "fleet/wisp_roster.hpp"
 #include "status/state_frame.hpp"
+#include "status/tagged_frames.hpp"
 #include "core/wisp_controller.hpp"
 #include "wire/lamp_protocol.hpp"
 #include "status/status_emitter.hpp"
@@ -123,23 +124,13 @@ void PresenceBeacon::emit() {
         paletteIdPrefix, sizeof(paletteIdPrefix));
   }
 
-  // zero: no carried firmware channel on this beacon path.
-  const char* carriedFwChannel = nullptr;
-  const size_t carriedFwChannelLen = 0;
-  const uint32_t carriedFwVersion = 0;
-
-  uint8_t buf[lamp_protocol::WISP_HELLO_MAX_SIZE];
-  size_t n = 0;
+  uint8_t buf[kTaggedHelloMax];
   uint16_t seq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
   seq = seq_->next();
-  n = lamp_protocol::buildWispHello(
-      buf, sizeof(buf), seq,
-      srcMac, kWispVersion, flags,
-      paletteIdPrefix, paletteIdPrefixLen,
-      carriedFwChannel, carriedFwChannelLen,
-      carriedFwVersion);
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
+  const size_t n = buildTaggedHello(buf, sizeof(buf), seq, srcMac, kWispVersion,
+                                    flags, paletteIdPrefix, paletteIdPrefixLen);
   if (!n) return;
   mesh_->broadcast(buf, n);
   const uint32_t helloMs = millis();
@@ -169,12 +160,12 @@ void PresenceBeacon::emitClaim(const uint8_t srcMac[6]) {
                        lamp_protocol::WISP_CLAIM_ENTRY_SIZE] = {0};
   const size_t entryCount =
       roster_->snapshotClaimsForBroadcast(claimEntries, sizeof(claimEntries));
-  uint8_t claimBuf[lamp_protocol::WISP_CLAIM_MAX_SIZE];
+  uint8_t claimBuf[kTaggedClaimMax];
   uint16_t claimSeq = 0;
   WISP_SEQ_PORTMUX_ENTER(&seq_->mux);
   claimSeq = seq_->next();
   WISP_SEQ_PORTMUX_EXIT(&seq_->mux);
-  const size_t claimLen = lamp_protocol::buildWispClaim(
+  const size_t claimLen = buildTaggedClaim(
       claimBuf, sizeof(claimBuf), claimSeq, srcMac,
       entryCount > 0 ? claimEntries : nullptr, entryCount);
   if (claimLen) {

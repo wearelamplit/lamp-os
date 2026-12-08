@@ -43,12 +43,9 @@ struct PendingSlotAggregate {
   PendingJsonSlot<kPendingSettingsBlob> settingsBlob;
   PendingJsonSlotWithMac<kPendingJsonOp> inboundOp;
 
-  // Typed slots: transient color/brightness overrides + wisp events +
+  // Typed slots: the transient brightness override + wisp events +
   // firmware control flow.
-  PendingTypedSlot<PendingOverrideColors>     overrideColors;
-  PendingTypedSlot<PendingRestoreColors>      restoreColors;
   PendingTypedSlot<PendingOverrideBrightness> overrideBrightness;
-  PendingTypedSlot<PendingRestoreBrightness>  restoreBrightness;
   PendingTypedSlot<PendingWispHello>          wispHello;
   PendingTypedSlot<PendingWispPalette>        wispPalette;
   PendingTypedSlot<PendingWispClaim>          wispClaim;

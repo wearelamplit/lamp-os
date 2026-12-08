@@ -15,10 +15,16 @@ namespace {
 
 constexpr spi_host_device_t kSpiHost = SPI2_HOST;
 constexpr int kPhyAddr = 1;
-constexpr int kNoResetPin = -1;
 constexpr size_t kHostnameCap = 32;
+#ifdef WISP_ETH_RST
+constexpr int kResetPin = WISP_ETH_RST;
+constexpr int kPins[] = {WISP_ETH_SCK, WISP_ETH_MISO, WISP_ETH_MOSI,
+                         WISP_ETH_CS, WISP_ETH_INT, WISP_ETH_RST};
+#else
+constexpr int kResetPin = -1;
 constexpr int kPins[] = {WISP_ETH_SCK, WISP_ETH_MISO, WISP_ETH_MOSI,
                          WISP_ETH_CS, WISP_ETH_INT};
+#endif
 
 bool s_present = false;
 
@@ -51,7 +57,7 @@ void logEvent(arduino_event_id_t event, arduino_event_info_t info) {
 void begin(const char* name) {
   if (s_present) return;
   s_present = ETH.begin(ETH_PHY_W5500, kPhyAddr, WISP_ETH_CS, WISP_ETH_INT,
-                        kNoResetPin, kSpiHost, WISP_ETH_SCK, WISP_ETH_MISO,
+                        kResetPin, kSpiHost, WISP_ETH_SCK, WISP_ETH_MISO,
                         WISP_ETH_MOSI);
   if (!s_present) {
     // A failed probe leaves the bus initialized with SCK and MOSI driven.

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
+#include <lampos/command_auth.hpp>
 
 #include "paint/current_palette.hpp"
 #include "fleet/lamp_inventory.hpp"
@@ -50,9 +51,8 @@ std::string stageApSsid(const wisp::WispConfig& config) {
   return std::string("wisp-") + name.c_str();
 }
 
-// GPIO 1 (D1). The C6's BOOT strap is GPIO 9, which is not on the header, so
-// download mode works whatever the strip is wired to.
-constexpr uint8_t  kTestStripPin        = 1;
+// Per board: the WISP_LED_PIN build flag in platformio.ini.
+constexpr uint8_t  kTestStripPin        = WISP_LED_PIN;
 // Sized to kMaxRingPixels so the internal buffer covers any configured count;
 // applyLedConfig() sets the real format + length after config is loaded.
 Adafruit_NeoPixel testStrip(wisp::kMaxRingPixels, kTestStripPin,
@@ -112,6 +112,11 @@ void setup() {
                 (unsigned)wispConfig.pixelCount(),
                 (unsigned)kTestStripPin,
                 (unsigned)kStatusRingBrightness);
+
+  // Before the first send or receive: the emitters and the receive task read
+  // the key without a lock.
+  const bool keyed = lamp_protocol::command_auth::initFromBuild();
+  Serial.printf("[auth] command key: %s\n", keyed ? "present" : "absent");
 
   mesh.onPacket([](const uint8_t* srcMac, const uint8_t* data, size_t len,
                    int8_t rssi) {

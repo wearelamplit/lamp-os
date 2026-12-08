@@ -90,7 +90,7 @@ Radio + full LED load together.
 
 **B6 — wisp paint at full brightness.** Wisp powered and painting a bright
 manual palette (set via the app's wisp screen) at 100% lamp brightness; gate
-on the lamp's `[recv] OVERRIDE_COLORS`, then watch 60 s.
+on the lamp's `[wispstate] ADOPT`, then watch 60 s.
 
 ## Pass criteria
 

@@ -13,8 +13,8 @@
 
 namespace wisp {
 
-// Two RGBW colors, indexed [0]/[1]. The wisp takes no opinion on surface
-// mapping; receivers decide via the MSG_OVERRIDE_COLORS surface byte.
+// Two RGBW colors, indexed [0]/[1]: a claim's base and shade
+// (storeTuplePaint).
 struct ColorTuple {
   uint8_t r[2] = {0, 0};
   uint8_t g[2] = {0, 0};

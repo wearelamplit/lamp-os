@@ -33,11 +33,13 @@ never frees (rule 5), so only the web server, which runs after boot, mounts
 through Arduino. The pass reads files through `open`/`lseek`/`read` and walks
 with `opendir`/`readdir`/`stat`, so it opens no stdio `FILE`. A `FILE` carries
 a 4 KB buffer while open, and a second open `FILE` makes newlib allocate a
-448 B glue block it never frees (rule 5). Before a web UI update writes the
-partition raw, `fsRecvPartition` drops whichever mount holds it (`SPIFFS.end`
-unregisters the unlabelled SPIFFS mount, Arduino's or IDF's), and `fsVerify`
-gives a running server a fresh mount of the new files
-(`webapp::remountUiFiles`).
+448 B glue block it never frees (rule 5). Just before a web UI update erases
+the partition, `fsEraseForWrite` drops whichever mount holds it (`SPIFFS.end`
+unregisters the unlabelled SPIFFS mount, Arduino's or IDF's), and once the
+written image verifies `fsVerifyFiles` frees the pass's file readers and
+`fw.lsig` copy, `fsVerify` ends its own pass mount and gives a running server
+a fresh mount of the new files (`webapp::remountUiFiles`). The server mounts
+nothing while the partition is unverified (`mountIfVerified`).
 
 ## The recurring anti-pattern
 
@@ -434,8 +436,8 @@ of the unchanged config at first boot must load whole at every cut.
   dropped) at the level whose gamma-corrected scale best matches b%. The
   stored shade px is dropped (the last C firmware ignored it and drove the
   variant default). A C-era board reflashed as a lioness or snafu with
-  its NVS kept would report shade px 0; no such board exists, so it stays
-  unfixed (owner ruling 2026-11-16). `lamp.homeMode` / `homeModeSSID` / `homeModeBrightness`
+  its NVS kept would report shade px 0; the owner left it unfixed on
+  2026-11-16 because no such board exists. `lamp.homeMode` / `homeModeSSID` / `homeModeBrightness`
   (80 when absent) become the home mode, network-bound when the SSID is
   set. Pixels between
   two stops and fades still render a little darker, and the strip level

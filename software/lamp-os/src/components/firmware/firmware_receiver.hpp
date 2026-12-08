@@ -95,6 +95,14 @@ struct PendingFirmwareControl {
   } done;
 };
 
+#if defined(ARDUINO) || defined(ESP_PLATFORM)
+// Erases [0, len) of `part` on the loop task in 64 KB blocks, widening the
+// interrupt watchdog and feeding the loop watchdog before each block. Returns
+// ESP_OK, or the failing block's error with its offset in *failedOff.
+esp_err_t eraseOtaRegion(const esp_partition_t* part, size_t len,
+                         size_t* failedOff);
+#endif
+
 // Forwarder defined in lamp.cpp; MeshLink's recv branches
 // call this from the WiFi task to publish OFFER/DONE control frames.
 void postPendingFirmwareControl(const PendingFirmwareControl& src);
@@ -106,16 +114,23 @@ void postPendingFirmwareControl(const PendingFirmwareControl& src);
 // begin(). Function pointers (not std::function) keep this heap-free and
 // native-compilable; partition is void* since esp_partition_t is ESP-only.
 struct FsReceiverHooks {
-  // The spiffs partition to write into (really const esp_partition_t*).
+  // The spiffs partition to write into (really const esp_partition_t*). Pure:
+  // it may be called for an offer that is then declined.
   const void* (*partition)();
+  // Erases `len` bytes of `partition` for a session, after every decline. Owns
+  // the whole FS erase, so the partition is marked unverified and unmounted
+  // before any byte is erased. False means it failed, with *failedOff set when
+  // the erase itself failed.
+  bool (*eraseForWrite)(const void* partition, size_t len, size_t* failedOff);
   // Accept a fresh offer? FS rule: offer.version == FIRMWARE_VERSION AND the
   // offered digest differs from the local FS digest. (Channel/chunkSize/busy
   // are checked by the receiver first.)
   bool (*shouldAccept)(uint32_t offerVersion, const uint8_t* offerDigestPrefix);
-  // Verify the written partition (mount + manifest digest + ed25519 + version).
+  // Verify the written partition (mount + manifest digest + ed25519 + version)
+  // and apply the outcome: Success publishes it, any failure wipes it.
   // offerDigest is the offer-time verified 32-byte manifest digest; verify binds
   // the written image's recomputed digest to it before trusting the embedded
-  // signature. Returns Success or an FS failure code; no commit step.
+  // signature. Returns Success or an FS failure code.
   lamp_protocol::FwResultStatus (*verify)(const void* partition,
                                           uint32_t expectedVersion,
                                           const uint8_t* offerDigest);

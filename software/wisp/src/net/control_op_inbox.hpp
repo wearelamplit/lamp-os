@@ -22,8 +22,9 @@ inline bool controlOpForWisp(const uint8_t targetMac[6],
 // yet taken.
 class ControlOpInbox {
  public:
-  // Set once the radio is up; until then no real target is admitted.
-  void setSelfMac(const uint8_t mac[6]) { std::memcpy(myMac_, mac, 6); }
+  // Set once the radio is up; until then no real target is admitted. Runs
+  // while offer() may already be live on the other core.
+  void setSelfMac(const uint8_t mac[6]);
 
   // nowMs is millis().
   void offer(const lamp_protocol::ParsedControlOp& op, uint32_t nowMs);
@@ -33,13 +34,12 @@ class ControlOpInbox {
   bool take(uint8_t* out, uint16_t& len);
 
  private:
-  uint8_t myMac_[6] = {0};
-
   // Gossip relay delivers CONTROL_OP multiple times by design; 64-slot ring
   // keyed on (sourceMac, msgType, seq) drops re-arrivals before the slot.
   lamp_protocol::DedupRing<64> dedup_;
 
   LAMP_PROTOCOL_PORTMUX_TYPE mux_ = LAMP_PROTOCOL_PORTMUX_INIT;
+  uint8_t myMac_[6] = {0};
   uint8_t buf_[lamp_protocol::CONTROL_MAX_PAYLOAD] = {0};
   uint16_t len_ = 0;
   bool valid_ = false;
