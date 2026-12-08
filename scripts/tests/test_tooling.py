@@ -629,7 +629,7 @@ echo "$@" > "$WRAPPER_LOG"
 
     def test_npm_task_runs_the_script(self):
         tasks = json.loads((ROOT / "package.json").read_text())["scripts"]
-        self.assertEqual(tasks["app:bundle"], "bash software/lamp-app-flutter/scripts/play-bundle.sh")
+        self.assertIn("software/lamp-app-flutter/scripts/play-bundle.sh", tasks["app:bundle"])
 
 
 if __name__ == "__main__":

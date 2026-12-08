@@ -42,8 +42,8 @@ Once per machine, create the upload key, outside the repo:
 ```
 
 That is the `keytool` in Android Studio's JDK on a Mac; a Mac without its own
-JDK has only a stub `keytool` that can't run. Back up the keystore and its passwords: every later upload must be signed
-with this key.
+JDK has only a stub `keytool` that can't run. Back up the keystore and its
+passwords: every later upload must be signed with this key.
 
 Then create `android/key.properties` (gitignored, as are `*.jks` and
 `*.keystore`):
