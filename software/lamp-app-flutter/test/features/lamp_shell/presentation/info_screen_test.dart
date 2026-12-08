@@ -20,7 +20,7 @@ const _lampId = 'lamp-x';
 Future<void> _pumpInfo(WidgetTester tester, {String appCommit = ''}) async {
   PackageInfo.setMockInitialValues(
     appName: 'lamp_app',
-    packageName: 'ca.lamplit.lamp_app',
+    packageName: 'ca.lamplit.lamp',
     version: '7.8.9',
     buildNumber: '4242',
     buildSignature: '',
