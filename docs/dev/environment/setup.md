@@ -38,10 +38,12 @@ All tasks run from the repo root.
 
 ### App + bridge
 
-App version: `version:` in `software/lamp-app-flutter/pubspec.yaml`, independent
-of the firmware `VERSION`. Edit the part before `+` when the app ships; bench
-builds keep `+1`. The tasks below (`app:run`, `app:bridge`, `app:bridge:ios`,
-`app:install`) go through `software/lamp-app-flutter/scripts/flutter-with-commit.sh`,
+App version: bench builds take `version:` in `software/lamp-app-flutter/pubspec.yaml`
+and keep `+1`. Play bundles (`npm run app:bundle`) take the root `VERSION` as the
+version name and a version code packed from it; see "Publishing to Play internal
+testing" in [`software/lamp-app-flutter/README.md`](../../../software/lamp-app-flutter/README.md).
+The tasks below (`app:run`, `app:bridge`, `app:bridge:ios`,
+`app:install`, `app:bundle`) go through `software/lamp-app-flutter/scripts/flutter-with-commit.sh`,
 which adds `--dart-define=APP_COMMIT=<short sha>` (`-dirty` appended when the tree
 has uncommitted changes at launch). The stamp is fixed at launch and stays across hot
 reload, hot restart and commits made mid-session. The Info screen shows
@@ -56,6 +58,7 @@ IDE build.
 | `npm run bridge:setup` | Once: create `tools/fake-lamp-bridge/.venv` + install deps (needs python3 ≥3.10) |
 | `npm run bridge` | Start the Python host bridge (`tools/fake-lamp-bridge/bridge.py`) |
 | `npm run app:install` | Build debug APK + `adb install -r` (no data wipe) + launch |
+| `npm run app:bundle` | Release app bundle (`.aab`) for Google Play, signed with the upload key in `android/key.properties`; `REBUILD=n` re-uploads one `VERSION` |
 | `npm run app:launch` | Launch the already-installed app on the connected device (no build) |
 | `npm run app:test` | `flutter test` |
 | `npm run app:analyze` | `flutter analyze` |

@@ -1,6 +1,6 @@
 """Static and stubbed checks for release workflows, the release-flash cache, build cache config and docs.
 Run: python3 -m unittest discover -s scripts/tests"""
-import configparser, json, os, re, shutil, signal, stat, subprocess, tempfile, time, unittest
+import configparser, json, os, re, shutil, signal, stat, subprocess, tempfile, time, unittest, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -521,6 +521,118 @@ class AppCommitDefine(unittest.TestCase):
             self.assertNotRegex(cmd, r"--build-(number|name)", name)
         for name in ("app:run", "app:bridge", "app:bridge:ios", "app:install"):
             self.assertIn("flutter-with-commit.sh", tasks[name], name)
+
+class PlayBundle(unittest.TestCase):
+    SCRIPT = ROOT / "software/lamp-app-flutter/scripts/play-bundle.sh"
+    WRAPPER_STUB = """#!/bin/sh
+echo "$@" > "$WRAPPER_LOG"
+[ -z "$STUB_AAB" ] || { mkdir -p build/app/outputs/bundle/release && cp "$STUB_AAB" build/app/outputs/bundle/release/app-release.aab; }
+"""
+    AAB = "software/lamp-app-flutter/build/app/outputs/bundle/release/app-release.aab"
+
+    def bundle(self, version, rebuild=None, key=True, signer="UPLOAD", stale=False):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            app = d / "software/lamp-app-flutter"
+            (app / "scripts").mkdir(parents=True)
+            (app / "android").mkdir()
+            env = {k: v for k, v in os.environ.items() if k != "REBUILD"}
+            env["STUB_AAB"] = ""
+            def aab(path, signer):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr("base/manifest/AndroidManifest.xml", "")
+                    z.writestr(f"META-INF/{signer}.RSA", "")
+            if signer:
+                aab(d / "built.aab", signer)
+                env["STUB_AAB"] = str(d / "built.aab")
+            if stale:
+                aab(d / self.AAB, "UPLOAD")
+            shutil.copy(self.SCRIPT, app / "scripts")
+            stub = app / "scripts/flutter-with-commit.sh"
+            stub.write_text(self.WRAPPER_STUB)
+            stub.chmod(0o755)
+            if isinstance(version, bytes):
+                (d / "VERSION").write_bytes(version)
+            elif version is not None:
+                (d / "VERSION").write_text(version)
+            if key:
+                (app / "android/key.properties").write_text("storeFile=x\n")
+            log = d / "wrapper.log"
+            env["WRAPPER_LOG"] = str(log)
+            if rebuild is not None:
+                env["REBUILD"] = rebuild
+            r = subprocess.run(["bash", str(app / "scripts/play-bundle.sh")], capture_output=True, text=True, errors="replace", env=env)
+            return r, (log.read_text().strip() if log.exists() else None)
+
+    def assertBuilds(self, version, rebuild, name, code):
+        r, args = self.bundle(version, rebuild)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(args, f"build appbundle --release --build-name={name} --build-number={code}")
+        self.assertIn(f"versionCode: {code}", r.stdout)
+        self.assertIn(f"versionName: {name}", r.stdout)
+        self.assertIn("build/app/outputs/bundle/release/app-release.aab", r.stdout)
+
+    def assertRefuses(self, version, rebuild=None, key=True, says=""):
+        r, args = self.bundle(version, rebuild, key)
+        self.assertNotEqual(r.returncode, 0, (version, rebuild))
+        self.assertIsNone(args, "flutter ran despite the refusal")
+        self.assertIn(says, r.stderr)
+
+    def assertRejectsBuild(self, says, **kw):
+        r, args = self.bundle("1.3.10", **kw)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIsNotNone(args, "flutter never ran")
+        self.assertIn(says, r.stderr)
+        self.assertNotIn("versionCode:", r.stdout)
+
+    def test_version_code_packs_major_minor_patch_and_rebuild(self):
+        self.assertBuilds("1.3.10\n", None, "1.3.10", 1031000)
+        self.assertBuilds(" 1.3.10 \r\n", None, "1.3.10", 1031000)
+        self.assertBuilds("\n1.3.10\n\n", None, "1.3.10", 1031000)
+        self.assertBuilds("\r\n1.3.10\r\n", None, "1.3.10", 1031000)
+        self.assertBuilds("1.3.10", "7", "1.3.10", 1031007)
+        self.assertBuilds("2.0.0", "0", "2.0.0", 2000000)
+        self.assertBuilds("1.99.99", "99", "1.99.99", 1999999)
+        self.assertBuilds("0.0.1", None, "0.0.1", 100)
+        self.assertBuilds("2099.99.99", "99", "2099.99.99", 2099999999)
+
+    def test_refuses_without_key_properties(self):
+        self.assertRefuses("1.3.10", key=False, says="key.properties")
+
+    def test_refuses_a_version_that_does_not_parse(self):
+        for v in ("1.3", "1.3.10.1", "1.3.x", "v1.3.10", "1.03.10", "", "1.-3.10", "1. 3.10", "1.3 .10",
+                  "1.3.10\n1.3.11"):
+            self.assertRefuses(v, says="MAJOR.MINOR.PATCH")
+        self.assertRefuses(b"1.3.10\xe9\n", says="MAJOR.MINOR.PATCH")
+
+    def test_refuses_a_missing_or_binary_version_file(self):
+        self.assertRefuses(None, says="app:bundle: VERSION is missing")
+        self.assertRefuses("1.3.10\x00\n", says="app:bundle: VERSION holds a NUL byte")
+
+    def test_refuses_a_version_out_of_range(self):
+        for v in ("1.100.0", "1.3.100", "2100.0.0", "10000.0.0", "18446744073709551616.0.1"):
+            self.assertRefuses(v, says="out of range")
+
+    def test_refuses_rebuild_out_of_range(self):
+        for rb in ("100", "-1", "abc", "07", "1.5", " 3"):
+            self.assertRefuses("1.3.10", rebuild=rb, says="REBUILD")
+
+    def test_refuses_when_flutter_writes_no_bundle(self):
+        self.assertRejectsBuild("is missing", signer=None)
+
+    def test_a_stale_bundle_does_not_pass_for_a_new_one(self):
+        self.assertRejectsBuild("is missing", signer=None, stale=True)
+
+    def test_refuses_a_debug_signed_bundle(self):
+        self.assertRejectsBuild("debug key", signer="ANDROIDD")
+
+    def test_refuses_a_zero_version_code(self):
+        self.assertRefuses("0.0.0", says="version code is 0")
+
+    def test_npm_task_runs_the_script(self):
+        tasks = json.loads((ROOT / "package.json").read_text())["scripts"]
+        self.assertIn("software/lamp-app-flutter/scripts/play-bundle.sh", tasks["app:bundle"])
 
 
 if __name__ == "__main__":

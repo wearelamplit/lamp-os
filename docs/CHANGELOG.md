@@ -5,6 +5,20 @@ add an entry here in the **same change** that bumps it. Entries describe what's
 new for someone upgrading, one short bullet per change, grouped Added / Fixed /
 Changed; the commits hold the detail.
 
+## Unreleased
+
+### Fixed
+- **The Android app downloads firmware in release builds.** Release builds
+  lacked the internet permission, so only debug builds could fetch firmware
+  from GitHub.
+
+### Changed
+- **The Android app's ID is `ca.lamplit.lamp`**, the ID it will carry on
+  Google Play, from `ca.lamplit.lamp_app`. The next `npm run app:install`
+  adds it as a second Lamp app beside the old one, without the old one's
+  saved lamps; uninstall the old one once you've moved over.
+  `npm run app:bundle` builds the Play upload; see the app README.
+
 ## 1.3.10
 
 ### Added
