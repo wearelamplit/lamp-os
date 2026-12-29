@@ -471,8 +471,10 @@ class FlashBoard(FlashStubs):
 
     def test_an_image_without_the_lamp_table_is_refused_before_esptool_runs(self):
         moved_otadata = LAMP_TABLE.replace(bytes.fromhex("00e00000"), bytes.fromhex("00d00000"))
+        moved_app0 = LAMP_TABLE.replace(bytes.fromhex("aa50001000000100"), bytes.fromhex("aa50001000000200"))
+        small_spiffs = LAMP_TABLE.replace(bytes.fromhex("00003d0000000300"), bytes.fromhex("00003d0000000200"))
         for table in (b"L" * 4096, BLANK_TABLE, bytes(4096), AT_TABLE, ARDUINO_TABLE, moved_otadata,
-                      table_sector(LAMP_TABLE[:0xA0], b"\x5a" * 32)):
+                      moved_app0, small_spiffs, table_sector(LAMP_TABLE[:0xA0], b"\x5a" * 32)):
             self.img.write_bytes(lamp_image(b"L", table))
             for full in ("", "1"):
                 r = self.flash(BLANK_TABLE, ok=False, FULL=full)

@@ -7,6 +7,15 @@ Changed; the commits hold the detail.
 
 ## Unreleased
 
+### Added
+- **`npm run lamp:flash:release` installs new boards too.** It reads the
+  board's partition table first: a lamp is updated with its settings kept, a
+  blank or factory board gets the full image, and anything else stops with
+  nothing written unless `FULL=1`, which wipes the board. `lamp:flash:prebuilt`
+  does the same.
+- **`lamp:flash:release` takes `BAUD`**, default 460800, and finds
+  PlatformIO's own `esptool` when no other is installed.
+
 ### Fixed
 - **The Android app downloads firmware in release builds.** Release builds
   lacked the internet permission, so only debug builds could fetch firmware

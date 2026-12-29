@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Interactively UPDATE a lamp over USB from a locally-prebuilt distribution
-# image. Picks an image from the cache dir and a USB port, then delegates the
-# carve/erase/flash to flash_signed_release.sh via IMAGE=. NVS (name/config)
-# is preserved; see flash_signed_release.sh for the update-path details.
+# Interactively flash a lamp or a new board over USB from a locally-prebuilt
+# distribution image. Picks an image from the cache dir and a USB port, then
+# delegates to flash_signed_release.sh via IMAGE=. That script picks an update
+# (NVS kept) or a full install, and reads BAUD and FULL.
 #
 # Usage: scripts/flash_prebuilt.sh
 #
