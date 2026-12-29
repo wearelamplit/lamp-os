@@ -1,6 +1,6 @@
 """Static and stubbed checks for release workflows, the release-flash cache, build cache config and docs.
 Run: python3 -m unittest discover -s scripts/tests"""
-import configparser, json, os, re, shutil, signal, stat, struct, subprocess, tempfile, time, unittest, zipfile
+import configparser, hashlib, json, os, re, shutil, signal, stat, struct, subprocess, tempfile, time, unittest, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -148,6 +148,11 @@ def table_sector(*rows):
     return b"".join(rows).ljust(4096, b"\xff")
 
 
+def with_md5(*rows):
+    body = b"".join(rows)
+    return table_sector(body, b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(body).digest())
+
+
 # The table sector of the published distribution-standard.bin v1.3.10, MD5 row included.
 LAMP_TABLE = table_sector(bytes.fromhex(
     "aa50010200900000005000006e76730000000000000000000000000000000000"
@@ -189,13 +194,18 @@ echo x >> "$STUB_LOG"
 
 ESPTOOL_STUB = """#!/bin/bash
 # stub: logs its name and arguments; read_flash prints $ESP_SAYS and copies $ESP_BOARD to the output file;
-# records the first byte of the file written at 0x10000 into $ESP_OUT; ESP_FAIL names a command that fails
+# records the first byte of the file written at 0x10000 into $ESP_OUT and, given $ESP_KEEP, copies each
+# written file there, named by its address; ESP_FAIL names a command that fails
 echo "$(basename "$0") $*" >> "$ESP_LOG"
 args=" $* "
 for last; do :; done
 case "$args" in *" read_flash "*) printf '%b' "$ESP_SAYS"; cp "$ESP_BOARD" "$last";; esac
 case "$args" in *" ${ESP_FAIL:-none} "*) exit 2;; esac
-while [ $# -gt 0 ]; do [ "$1" = 0x10000 ] && head -c1 "$2" > "$ESP_OUT"; shift; done
+while [ $# -gt 0 ]; do
+  [ "$1" = 0x10000 ] && head -c1 "$2" > "$ESP_OUT"
+  case "${ESP_KEEP:+$1}" in 0x*) [ -f "${2:-}" ] && cp "$2" "$ESP_KEEP/$1";; esac
+  shift
+done
 exit 0
 """
 
@@ -396,13 +406,24 @@ class FlashBoard(FlashStubs):
         self.assertEqual(self.calls()[1][3], f"0x0 {self.img}")
         self.assertIn("replaces everything on the board", r.stdout)
 
-    def assertNothingWritten(self, commands=("read_flash",)):
+    def assertCommands(self, commands=("read_flash",)):
         self.assertEqual([c[2] for c in self.calls()], list(commands))
 
     def test_a_matching_lamp_is_updated_and_keeps_its_nvs(self):
         r = self.flash()
         self.assertUpdated()
         self.assertNotIn("replaces everything", r.stdout)
+
+    def test_an_update_writes_the_images_own_app0_and_spiffs(self):
+        blocks = b"".join(i.to_bytes(2, "little") * 2048 for i in range(1024))
+        image = blocks[:0x8000] + LAMP_TABLE + blocks[0x9000:]
+        self.img.write_bytes(image)
+        kept = Path(self.d.name) / "kept"
+        kept.mkdir()
+        self.flash(ESP_KEEP=str(kept))
+        self.assertEqual(sorted(p.name for p in kept.iterdir()), ["0x10000", "0x3d0000"])
+        self.assertTrue((kept / "0x10000").read_bytes() == image[0x10000:0x1F0000])
+        self.assertTrue((kept / "0x3d0000").read_bytes() == image[0x3D0000:0x400000])
 
     def test_the_md5_row_does_not_decide_a_match(self):
         self.flash(LAMP_TABLE.replace(b"\xeb\xeb", b"\xff\xff").replace(LAMP_TABLE[0xB0:0xC0], b"\xff" * 16))
@@ -425,19 +446,21 @@ class FlashBoard(FlashStubs):
             "extra row": table_sector(LAMP_TABLE[:0xA0], partition_row(1, 3, 0x3F0000, 0x10000, b"coredump")),
             "lamp rows then garbage": table_sector(LAMP_TABLE[:0xC0], b"\x5a" * 32),
             "at_customize outside a label": table_sector(b"at_customize".ljust(32, b"\0")),
+            "at_customize in a row with a bad magic": table_sector(
+                AT_TABLE[:0x60], b"\xab" + AT_TABLE[0x61:0xC0]),
             "at_customize as a label's prefix": table_sector(partition_row(1, 2, 0x9000, 0x5000, b"at_customize2")),
         }
         for name, table in tables.items():
             with self.subTest(name):
                 r = self.flash(table, ok=False)
-                self.assertNothingWritten()
+                self.assertCommands()
                 self.assertIn("FULL=1 wipes the board", r.stderr)
                 self.assertIn("settings", r.stderr)
 
     def test_only_full_1_forces_a_full_install(self):
         for value in ("0", ""):
             self.flash(ARDUINO_TABLE, ok=False, FULL=value)
-            self.assertNothingWritten()
+            self.assertCommands()
 
     def test_full_forces_the_full_image_on_any_readable_board(self):
         for table in (LAMP_TABLE, ARDUINO_TABLE, bytes(4096)):
@@ -449,7 +472,7 @@ class FlashBoard(FlashStubs):
             for full in ("", "1"):
                 with self.subTest(len=len(table), full=full, **extra):
                     r = self.flash(table, ok=False, FULL=full, **extra)
-                    self.assertNothingWritten()
+                    self.assertCommands()
                     self.assertIn("could not read", r.stderr)
 
     def test_every_call_stays_on_the_port_that_answered_the_read(self):
@@ -466,27 +489,42 @@ class FlashBoard(FlashStubs):
     def test_an_unknown_port_stops_with_nothing_written(self):
         for full in ("", "1"):
             r = self.flash(BLANK_TABLE, ok=False, ESP_SAYS="Connected\\n", FULL=full)
-            self.assertNothingWritten()
+            self.assertCommands()
             self.assertIn("Set PORT", r.stderr)
 
     def test_an_image_without_the_lamp_table_is_refused_before_esptool_runs(self):
-        moved_otadata = LAMP_TABLE.replace(bytes.fromhex("00e00000"), bytes.fromhex("00d00000"))
-        moved_app0 = LAMP_TABLE.replace(bytes.fromhex("aa50001000000100"), bytes.fromhex("aa50001000000200"))
-        small_spiffs = LAMP_TABLE.replace(bytes.fromhex("00003d0000000300"), bytes.fromhex("00003d0000000200"))
-        for table in (b"L" * 4096, BLANK_TABLE, bytes(4096), AT_TABLE, ARDUINO_TABLE, moved_otadata,
-                      moved_app0, small_spiffs, table_sector(LAMP_TABLE[:0xA0], b"\x5a" * 32)):
+        rows = LAMP_TABLE[:0xA0]
+
+        def edited(old, new):
+            self.assertEqual(rows.count(bytes.fromhex(old)), 1)
+            return with_md5(rows.replace(bytes.fromhex(old), bytes.fromhex(new)))
+
+        self.assertEqual(with_md5(rows), LAMP_TABLE)
+        moved_otadata = edited("00e00000", "00d00000")
+        moved_app0 = edited("aa50001000000100", "aa50001000000200")
+        small_spiffs = edited("00003d0000000300", "00003d0000000200")
+        bad_nvs = LAMP_TABLE[:5] + b"\x91" + LAMP_TABLE[6:]
+        bad_md5 = LAMP_TABLE[:0xB0] + b"\x3f" + LAMP_TABLE[0xB1:]
+        for table in (b"L" * 4096, BLANK_TABLE, bytes(4096), with_md5(AT_TABLE[:0xC0]), with_md5(ARDUINO_TABLE[:0xA0]),
+                      moved_otadata, moved_app0, small_spiffs, with_md5(rows, b"\x5a" * 32),
+                      bad_nvs, bad_md5, table_sector(rows)):
             self.img.write_bytes(lamp_image(b"L", table))
             for full in ("", "1"):
                 r = self.flash(BLANK_TABLE, ok=False, FULL=full)
-                self.assertNothingWritten(())
+                self.assertCommands(())
                 self.assertIn("nothing written", r.stderr)
 
     def test_a_failed_write_is_reported(self):
         for table, says in ((LAMP_TABLE, ""), (BLANK_TABLE, "did not finish")):
             r = self.flash(table, ok=False, ESP_FAIL="write_flash")
-            self.assertNothingWritten(("read_flash", "write_flash"))
+            self.assertCommands(("read_flash", "write_flash"))
             self.assertIn(says, r.stderr)
             self.assertNotIn("done", r.stdout)
+
+    def test_a_failed_otadata_erase_fails_the_run(self):
+        r = self.flash(ok=False, ESP_FAIL="erase_region")
+        self.assertCommands(("read_flash", "write_flash", "erase_region"))
+        self.assertNotIn("done", r.stdout)
 
     def test_baud(self):
         for extra, baud in (({}, "460800"), ({"BAUD": "115200"}, "115200")):
@@ -504,8 +542,10 @@ class FlashBoard(FlashStubs):
         """PATH holds only the tools the script needs, so no installed esptool is reachable."""
         d = Path(self.d.name)
         (d / "bin/esptool").unlink()
-        for tool in "bash awk basename cat cp dd dirname fold grep head mktemp od printf rm sed tail tee tr wc".split():
+        for tool in "bash awk basename cat cp cut dd dirname fold grep head mktemp od printf rm sed tail tee tr wc".split():
             (d / "bin" / tool).symlink_to(shutil.which(tool))
+        md5 = shutil.which("md5sum") or shutil.which("md5")
+        (d / "bin" / Path(md5).name).symlink_to(md5)
 
         def put(path, body):
             path.parent.mkdir(parents=True, exist_ok=True)

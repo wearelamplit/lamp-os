@@ -155,7 +155,15 @@ require_partition() {
     exit 1
   fi
 }
-if grep -qv '^aa50' <<<"$IMG_ENTRIES"; then
+
+# The bootloader boots only a table whose rows are followed by a row holding
+# their MD5.
+IMG_ROWS_SIZE=$((32 * $(grep -c '' <<<"$IMG_ENTRIES")))
+if command -v md5sum >/dev/null 2>&1; then MD5=( md5sum ); else MD5=( md5 -q ); fi
+IMG_MD5="$(head -c "$IMG_ROWS_SIZE" "$IMG_TABLE" | "${MD5[@]}" | cut -c 1-32)"
+IMG_MD5_ROW="$(od -An -v -tx1 -j "$IMG_ROWS_SIZE" -N 32 "$IMG_TABLE" | tr -d ' \n')"
+if grep -qv '^aa50' <<<"$IMG_ENTRIES" ||
+   [ "$IMG_MD5_ROW" != "ebebffffffffffffffffffffffffffff${IMG_MD5}" ]; then
   echo "ERROR: image has no valid partition table at 0x8000; nothing written." >&2
   exit 1
 fi
