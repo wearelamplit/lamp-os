@@ -508,7 +508,8 @@ class FlashBoard(FlashStubs):
         for table in (b"L" * 4096, BLANK_TABLE, bytes(4096), with_md5(AT_TABLE[:0xC0]), with_md5(ARDUINO_TABLE[:0xA0]),
                       moved_otadata, moved_app0, small_spiffs, with_md5(rows, b"\x5a\x5a" + rows[2:32]),
                       bad_nvs, bad_md5, table_sector(rows), table_sector(LAMP_TABLE[:0xC0], LAMP_TABLE[0xA0:0xC0]),
-                      with_md5(rows, partition_row(1, 3, 0x3F0000, 0x11000, b"coredump"))):
+                      with_md5(rows, partition_row(1, 3, 0x3F0000, 0x11000, b"coredump")),
+                      with_md5(rows, rows[:32] * 90)):
             self.img.write_bytes(lamp_image(b"L", table))
             for full in ("", "1"):
                 r = self.flash(BLANK_TABLE, ok=False, FULL=full)

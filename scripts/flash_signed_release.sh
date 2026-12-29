@@ -156,7 +156,8 @@ require_partition() {
   fi
 }
 
-# A valid table is its rows, a row holding their MD5, then 0xFF to the end.
+# A valid table is at most 94 rows (the bootloader reads 0xC00 bytes), a row
+# holding their MD5, then 0xFF to the end.
 IMG_ROWS_SIZE=$((32 * $(grep -c '' <<<"$IMG_ENTRIES")))
 if command -v md5sum >/dev/null 2>&1; then MD5=( md5sum ); else MD5=( md5 -q ); fi
 IMG_MD5="$(head -c "$IMG_ROWS_SIZE" "$IMG_TABLE" | "${MD5[@]}" | cut -c 1-32)"
@@ -170,7 +171,7 @@ past_flash_end() {
   done <<<"$IMG_ENTRIES"
   return 1
 }
-if grep -qv '^aa50' <<<"$IMG_ENTRIES" || [ "$IMG_TAIL" -ne 0 ] || past_flash_end ||
+if grep -qv '^aa50' <<<"$IMG_ENTRIES" || [ "$IMG_TAIL" -ne 0 ] || [ "$IMG_ROWS_SIZE" -gt $((94 * 32)) ] || past_flash_end ||
    [ "$IMG_MD5_ROW" != "ebebffffffffffffffffffffffffffff${IMG_MD5}" ]; then
   echo "ERROR: image has no valid partition table at 0x8000; nothing written." >&2
   exit 1
