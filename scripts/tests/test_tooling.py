@@ -507,7 +507,8 @@ class FlashBoard(FlashStubs):
         bad_md5 = LAMP_TABLE[:0xB0] + b"\x3f" + LAMP_TABLE[0xB1:]
         for table in (b"L" * 4096, BLANK_TABLE, bytes(4096), with_md5(AT_TABLE[:0xC0]), with_md5(ARDUINO_TABLE[:0xA0]),
                       moved_otadata, moved_app0, small_spiffs, with_md5(rows, b"\x5a" * 32),
-                      bad_nvs, bad_md5, table_sector(rows)):
+                      bad_nvs, bad_md5, table_sector(rows), table_sector(LAMP_TABLE[:0xC0], LAMP_TABLE[0xA0:0xC0]),
+                      with_md5(rows, partition_row(1, 3, 0x3F0000, 0x11000, b"coredump"))):
             self.img.write_bytes(lamp_image(b"L", table))
             for full in ("", "1"):
                 r = self.flash(BLANK_TABLE, ok=False, FULL=full)
@@ -538,14 +539,18 @@ class FlashBoard(FlashStubs):
         self.flash(ARDUINO_TABLE, ok=False, TMPDIR=str(tmp))
         self.assertEqual(list(tmp.iterdir()), [])
 
-    def test_esptool_lookup_order(self):
-        """PATH holds only the tools the script needs, so no installed esptool is reachable."""
+    def link_tools(self):
+        """Fills bin with the tools the script needs, so a test can run with nothing else on PATH."""
         d = Path(self.d.name)
-        (d / "bin/esptool").unlink()
         for tool in "bash awk basename cat cp cut dd dirname fold grep head mktemp od printf rm sed tail tee tr wc".split():
             (d / "bin" / tool).symlink_to(shutil.which(tool))
         md5 = shutil.which("md5sum") or shutil.which("md5")
         (d / "bin" / Path(md5).name).symlink_to(md5)
+
+    def test_esptool_lookup_order(self):
+        d = Path(self.d.name)
+        self.link_tools()
+        (d / "bin/esptool").unlink()
 
         def put(path, body):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -569,6 +574,17 @@ class FlashBoard(FlashStubs):
         self.assertEqual(used(), {"module"})
         put(d / "bin/esptool", ESPTOOL_STUB)
         self.assertEqual(used(), {"esptool"})
+
+    def test_macos_md5_stands_in_for_md5sum(self):
+        d = Path(self.d.name)
+        self.link_tools()
+        (d / "bin/md5sum").unlink(missing_ok=True)
+        (d / "bin/md5").unlink(missing_ok=True)
+        (d / "bin/md5").write_text('#!/bin/bash\n[ "$*" = -q ] || exit 1\ncat > /dev/null\n'
+                                   f'echo {LAMP_TABLE[0xB0:0xC0].hex()}\n')
+        (d / "bin/md5").chmod(0o755)
+        self.flash(PATH=str(d / "bin"))
+        self.assertUpdated()
 
 
 WISP_CURL_STUB = """#!/bin/bash

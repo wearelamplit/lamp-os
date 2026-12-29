@@ -156,13 +156,21 @@ require_partition() {
   fi
 }
 
-# The bootloader boots only a table whose rows are followed by a row holding
-# their MD5.
+# A valid table is its rows, a row holding their MD5, then 0xFF to the end.
 IMG_ROWS_SIZE=$((32 * $(grep -c '' <<<"$IMG_ENTRIES")))
 if command -v md5sum >/dev/null 2>&1; then MD5=( md5sum ); else MD5=( md5 -q ); fi
 IMG_MD5="$(head -c "$IMG_ROWS_SIZE" "$IMG_TABLE" | "${MD5[@]}" | cut -c 1-32)"
 IMG_MD5_ROW="$(od -An -v -tx1 -j "$IMG_ROWS_SIZE" -N 32 "$IMG_TABLE" | tr -d ' \n')"
-if grep -qv '^aa50' <<<"$IMG_ENTRIES" ||
+IMG_TAIL="$(tail -c +$((IMG_ROWS_SIZE + 33)) "$IMG_TABLE" | LC_ALL=C tr -d '\377' | wc -c)"
+# True when a row ends past the lamp's 4 MiB of flash.
+past_flash_end() {
+  local e
+  while read -r e; do
+    [ $((0x${e:14:2}${e:12:2}${e:10:2}${e:8:2} + 0x${e:22:2}${e:20:2}${e:18:2}${e:16:2})) -le $((0x400000)) ] || return 0
+  done <<<"$IMG_ENTRIES"
+  return 1
+}
+if grep -qv '^aa50' <<<"$IMG_ENTRIES" || [ "$IMG_TAIL" -ne 0 ] || past_flash_end ||
    [ "$IMG_MD5_ROW" != "ebebffffffffffffffffffffffffffff${IMG_MD5}" ]; then
   echo "ERROR: image has no valid partition table at 0x8000; nothing written." >&2
   exit 1
