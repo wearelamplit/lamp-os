@@ -164,16 +164,25 @@ build with a missing key FATALs.
 `standard`) and, for flash, `PORT` (passed to `--upload-port` for when more than
 one board is attached). `VARIANT=snafu PORT=/dev/cu.usbserial-6 npm run lamp:flash`.
 
-`lamp:flash:release` is the console update path for a lamp that already boots:
-it downloads `distribution-<variant>.bin` from the GitHub release, carves out
-app0 (0x10000) and spiffs (0x3d0000, so the web config UI ships too), writes
-just those two over USB, then erases otadata so the lamp boots app0. The
-bootloader, partition table and NVS are never written, so name and config
-persist. A blank board needs the web installer at update.lamplit.ca. No build,
-no key needed. Env params: `VARIANT` (default `standard`), `RELEASE_TAG`
+`lamp:flash:release` flashes an existing lamp or a new board over USB. It
+downloads `distribution-<variant>.bin` from the GitHub release, reads the
+board's partition table, and picks by it:
+
+- **Table matches the image's: update.** Carves out app0 (0x10000) and spiffs
+  (0x3d0000, so the web config UI ships too), writes just those two, then
+  erases otadata so the lamp boots app0. The bootloader, partition table and
+  NVS are never written, so name and config persist.
+- **Blank table, or Espressif's factory AT firmware: full install.** Writes the
+  whole image at 0x0, replacing everything on the board.
+- **Any other table** (an older layout, other firmware) **or a failed read:
+  stop**, nothing written. `FULL=1` wipes any readable board and does a full
+  install.
+
+The web installer at update.lamplit.ca is the alternative for a new board. No
+build, no key needed. Env params: `VARIANT` (default `standard`), `RELEASE_TAG`
 (default `beta`; stable releases are tagged by version, e.g. `v1.3.0`, and each
 push to `main` also replaces the rolling `stable` release (`release-main.yml`)),
-`PORT`, `IMAGE` (flash a local image, skip the download),
+`PORT`, `BAUD` (default 460800), `FULL`, `IMAGE` (flash a local image, skip the download),
 `CACHE_DIR` and `REFRESH`. Rolling tags (`beta`, `stable`) are downloaded on
 every run into a temporary file that is deleted on exit; they never reuse an old
 copy, so offline they fail. A `vX.Y.Z` image is cached per variant and tag as

@@ -9,6 +9,7 @@ lamps over USB.
 |---|---|---|
 | `gen_firmware_keys.py` | manual, one-shot | Generate the ed25519 keypair that signs all OTA firmware. |
 | `sign_firmware.py` | PIO `post:` on lamp + wisp builds | Append the DSIG block (signed image descriptor) and the LSIG footer (legacy ed25519 signature) to `firmware.bin`. |
+| `flash_signed_release.sh` | `npm run lamp:flash:release` | Flash a release image over USB: updates a lamp (NVS kept) or installs a new board, picked by the board's partition table. |
 | `flash_wisp_signed_release.sh` | `npm run wisp:flash:release` | Write a release's signed wisp image to app0 over USB; `BOARD=c6` (default) or `s3eth` picks the asset and chip, and an image for another chip is refused. |
 | `bench_tap.py` | manual, on the bench | Tail multiple lamp serial ports with labeled prefixes. |
 | `ota_monitor.py` | manual, on the bench | Filter + summarize OTA events out of a tap log. |

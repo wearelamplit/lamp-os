@@ -46,12 +46,14 @@ defaults. Zero `[nvs] save via=... failed` lines across the run.
 **C1c — update from the C firmware.** On a lamp running the C firmware with
 a multi-stop base gradient, base knockout set on a few pixels and home mode
 on with a known SSID, photograph the lamp lit, then flash this build over
-USB (`lamp:flash:release`, NVS kept). The first boot logs `[cfg] store
-whole`, `expressions=<n> from cfg json`, then `[cfg] store migrated from
-whole`. Side by side with the photo: the same hues, the gradient running the
-same way up the base, the same knocked-out pixels dimmed; mid-gradient a
-little darker is expected. The app shows Home Mode on with that SSID. A
-second boot logs `[cfg] store binary` and looks the same.
+USB (`lamp:flash:release`, NVS kept; it stops if the lamp's partition table
+differs from the image's, and `FULL=1` would erase the settings under test).
+The first boot logs `[cfg] store whole`, `expressions=<n> from cfg json`,
+then `[cfg] store migrated from whole`. Side by side with the photo: the
+same hues, the gradient running the same way up the base, the same
+knocked-out pixels dimmed; mid-gradient a little darker is expected. The app
+shows Home Mode on with that SSID. A second boot logs `[cfg] store binary`
+and looks the same.
 
 **C1d — a white shade stays white.** Set the shade to pure white W
 (`#000000FF`) in the app, reboot twice: the shade stays white and the boot
@@ -66,8 +68,9 @@ identical.
 
 **C3 — persist across firmware re-flash.** NVS is not in the flashed image:
 `PORT=<port> npm run lamp:flash` writes app only;
-`PORT=<port> npm run lamp:flash:release` writes app0 + spiffs and skips NVS
-(0x9000) + otadata by construction. After each, `[cfg] loaded name=` and
+`PORT=<port> npm run lamp:flash:release` writes app0 + spiffs, erases otadata
+and skips NVS (0x9000) on a board whose partition table matches the image's.
+Leave `FULL` unset: `FULL=1` wipes NVS. After each, `[cfg] loaded name=` and
 `expr.get` unchanged.
 
 **C4 — clamp on load.** Two layers, both must hold:

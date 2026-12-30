@@ -12,8 +12,9 @@
    or pyenv-managed Python; the stock system 3.9 fails building bleak's pyobjc.
 5. **Firmware tools** (only for flashing/building lamps): `pip install platformio esptool`.
    `lamp:flash:release` needs `esptool` + `curl`; local builds need `pio`.
-   If `esptool` is not on `PATH`, the flash scripts fall back to `python3 -m esptool`;
-   PlatformIO also ships one in its penv `bin` directory, which you can add to `PATH`.
+   If `esptool` is not on `PATH`, the flash scripts fall back to `python3 -m esptool`.
+   `lamp:flash:release` then tries the copy in PlatformIO's penv; for the wisp script,
+   add that penv's `bin` directory to `PATH`.
 
 Verify Flutter is wired up:
 
@@ -72,7 +73,7 @@ IDE build.
 
 | Task | What it does |
 |---|---|
-| `npm run lamp:flash:release` | Download the CI-signed release and update the lamp over USB: firmware (app0) + web UI (spiffs), boot slot reset to app0, NVS kept (no build, no key). `RELEASE_TAG` picks the release (default `beta`; stable releases are tagged by version, e.g. `v1.3.0`); `beta`/`stable` are downloaded fresh on every run (offline they fail); a version-tag image is cached in `~/.cache/lamp-os` (`REFRESH=1` re-downloads it; a failed refresh errors and keeps the cache) |
+| `npm run lamp:flash:release` | Download the CI-signed release and flash it over USB (no build, no key). A lamp is updated: firmware (app0) + web UI (spiffs), boot slot reset to app0, NVS kept. A new board (blank, or Espressif's factory AT firmware) gets a full install. Any other partition table stops with nothing written; `FULL=1` wipes the board and installs. `BAUD` defaults to 460800. `RELEASE_TAG` picks the release (default `beta`; stable releases are tagged by version, e.g. `v1.3.0`); `beta`/`stable` are downloaded fresh on every run (offline they fail); a version-tag image is cached in `~/.cache/lamp-os` (`REFRESH=1` re-downloads it; a failed refresh errors and keeps the cache) |
 | `npm run lamp:flash` | Build unsigned locally + flash over USB (`VARIANT`/`CHANNEL`/`PORT` env params) — dev flashes; boots and meshes fine, can't source OTA |
 | `npm run lamp:build` | Build lamp firmware, unsigned (`VARIANT` env param) |
 | `npm run lamp:test` | Native firmware unit tests (the CI suite) |
@@ -107,6 +108,7 @@ toolchain beyond `esptool` + `curl`:
 ```sh
 npm run lamp:flash:release
 # VARIANT / RELEASE_TAG / PORT env params (standard / beta / auto-detect)
+# works on an existing lamp (settings kept) and on a new board (full install)
 # RELEASE_TAG=v1.3.0 flashes that version; RELEASE_TAG=stable is the rolling release from main
 ```
 

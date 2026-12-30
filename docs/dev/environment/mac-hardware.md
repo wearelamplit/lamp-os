@@ -9,7 +9,7 @@ Flash the lamp over USB:
 
 ```sh
 npm run lamp:flash            # local dev build
-# or: npm run lamp:flash:release   # stock lamp, no firmware toolchain needed
+# or: npm run lamp:flash:release   # stock lamp or new board, no firmware toolchain needed
 ```
 
 Connect an Android phone and run:
